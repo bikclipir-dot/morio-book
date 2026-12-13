@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type WheelEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type PointerEvent, type WheelEvent } from "react";
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
 import { cn } from "@/lib/utils";
 
@@ -440,21 +440,6 @@ export function PdfViewer({
 
   const pinchRef = useRef<{ distance: number; zoom: number } | null>(null);
   const pointersRef = useRef(new Map<number, { x: number; y: number }>());
-  const fittedTranslationSizes = useMemo(() => {
-    if (!translatedBlocks?.length || typeof document === "undefined") return [];
-    const context = document.createElement("canvas").getContext("2d");
-    if (!context) return translatedBlocks.map((block) => block.fontSize);
-
-    return translatedBlocks.map((block) => {
-      const fontSize = Math.max(block.fontSize, 4);
-      const width = Math.max(block.rect.width, 24);
-      context.font = `${block.fontWeight} ${fontSize}px Vazirmatn, sans-serif`;
-      context.direction = /[\u0590-\u08ff]/u.test(block.translation) ? "rtl" : "ltr";
-      const availableTextWidth = Math.max(width - fontSize * 0.56, 1);
-      const measuredTextWidth = context.measureText(block.translation).width;
-      return Math.max(4, Math.min(fontSize, fontSize * availableTextWidth / Math.max(measuredTextWidth, 1)));
-    });
-  }, [translatedBlocks]);
 
   function handleWheel(event: WheelEvent<HTMLDivElement>) {
     if (!event.ctrlKey) return;
@@ -557,9 +542,7 @@ export function PdfViewer({
             </div>
           ) : null}
   {translatedBlocks?.map((block, index) => {
-  if (!block.translation.trim()) return null;
-  const blockWidth = Math.max(block.rect.width, 24);
-  const fontSize = fittedTranslationSizes[index] ?? block.fontSize;
+  const fontSize = block.fontSize;
   return (
   <div
   key={`${index}-${block.text.slice(0, 12)}`}
@@ -568,8 +551,7 @@ export function PdfViewer({
               aria-label="Translated paragraph"
               style={{
                 left: block.rect.left,
-                top: block.rect.top - fontSize * 0.12,
-                width: blockWidth,
+                top: block.rect.top - fontSize * 0.75,
                 minHeight: fontSize * 1.35,
   fontSize,
                 fontFamily: "Vazirmatn",

@@ -40,8 +40,10 @@ import {
 } from "@/lib/store";
 import { translateText } from "@/lib/translate";
 import { recognizePageImage } from "@/lib/offline-ocr";
+import { isDesktopApp } from "@/lib/desktop-translation";
 import { cn } from "@/lib/utils";
 import { SpeechPlayer } from "./speech-player";
+import { OfflineTranslationSettings } from "./offline-translation-settings";
 import {
   PdfViewer,
   type PdfBookmark,
@@ -116,7 +118,7 @@ function ReaderShell() {
   const pdfSource = useSettings((s) => s.pdfSource);
   const uploadName = useSettings((s) => s.uploadName);
   const history = useSettings((s) => s.history);
-  const translationProviders = useSettings((s) => s.translationProviders);
+  const translationEngine = useSettings((s) => s.translationEngine);
   const setTheme = useSettings((s) => s.setTheme);
   const setAutoOcr = useSettings((s) => s.setAutoOcr);
   const setPage = useSettings((s) => s.setPage);
@@ -125,6 +127,20 @@ function ReaderShell() {
   const bookmarksOpen = useSettings((s) => s.bookmarksOpen);
   const setBookmarksOpen = useSettings((s) => s.setBookmarksOpen);
   const addHistory = useSettings((s) => s.addHistory);
+  const translateWithSelectedEngine = useCallback(async (input: { text: string; sourceLang: string; targetLang: string }) => {
+    if (translationEngine === "offline" && isDesktopApp()) {
+      if (!window.electronAPI?.translateOffline) {
+        return { ok: false as const, error: "ترجمه آفلاین دسکتاپ آماده نیست." };
+      }
+      try {
+        const result = await window.electronAPI.translateOffline(input);
+        return { ok: true as const, text: result.text };
+      } catch (error) {
+        return { ok: false as const, error: error instanceof Error ? error.message : "ترجمه آفلاین انجام نشد." };
+      }
+    }
+    return translateText(input);
+  }, [translationEngine]);
 
   const [numPages, setNumPages] = useState(1);
   const [pageInput, setPageInput] = useState(String(page));
@@ -272,12 +288,11 @@ function ReaderShell() {
       setError(null);
       setShowBtn(false);
       try {
-      const res = await translateText({
-        text: payload.text,
-        sourceLang,
-        targetLang,
-        providers: translationProviders.filter((provider) => provider.enabled).map((provider) => provider.id),
-      });
+        const res = await translateWithSelectedEngine({
+          text: payload.text,
+          sourceLang,
+          targetLang,
+        });
         if (!res.ok) {
           setError(res.error);
           return;
@@ -306,7 +321,7 @@ function ReaderShell() {
         translatingFor.current = null;
       }
     },
-    [addHistory, mode, sourceLang, targetLang],
+    [addHistory, mode, sourceLang, targetLang, translateWithSelectedEngine],
   );
 
   const handleSelection = useCallback(
@@ -356,11 +371,10 @@ function ReaderShell() {
       if (!blocks.length) throw new Error("No text was detected on this page.");
       const paragraphTranslations: string[] = [];
       const results = await Promise.all(blocks.map(async (block, index) => {
-        const res = await translateText({
+        const res = await translateWithSelectedEngine({
           text: block.text,
           sourceLang,
           targetLang,
-          providers: translationProviders.filter((provider) => provider.enabled).map((provider) => provider.id),
         });
         if (!res.ok) throw new Error(res.error);
         const paragraphTranslation = res.text.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim();
@@ -388,7 +402,7 @@ function ReaderShell() {
     } finally {
       setPageTranslating(false);
     }
-  }, [addHistory, pageBlocks, pageTranslating, sourceLang, targetLang, translatedBlocks, translationProviders]);
+  }, [addHistory, pageBlocks, pageTranslating, sourceLang, targetLang, translatedBlocks, translateWithSelectedEngine]);
 
   const runPageOcr = useCallback(async () => {
     const requestedPage = page;
@@ -998,9 +1012,6 @@ function SettingsDialog({
   const theme = useSettings((s) => s.theme);
   const pdfDarkMode = useSettings((s) => s.pdfDarkMode);
   const zoom = useSettings((s) => s.zoom);
-  const translationProviders = useSettings((s) => s.translationProviders);
-  const setTranslationProviderEnabled = useSettings((s) => s.setTranslationProviderEnabled);
-  const moveTranslationProvider = useSettings((s) => s.moveTranslationProvider);
   const setSourceLang = useSettings((s) => s.setSourceLang);
   const setTargetLang = useSettings((s) => s.setTargetLang);
   const setMode = useSettings((s) => s.setMode);
@@ -1062,28 +1073,7 @@ function SettingsDialog({
               </div>
             </section>
 
-            <section className="space-y-3">
-              <div>
-                <h3 className="text-xs font-medium text-muted">Translation services</h3>
-                <p className="mt-1 text-[11px] text-subtle">Services are tried from top to bottom. Disabled services are skipped.</p>
-              </div>
-              <div className="space-y-2">
-{translationProviders.filter((provider) => provider.id !== "medical").map((provider, index) => {
-                const label = provider.id === "google" ? "Google Translate" : provider.id === "mymemory" ? "MyMemory" : "Lingva Translate";
-                  return (
-                    <div key={provider.id} className="flex items-center gap-2 rounded-xl bg-bg px-3 py-2.5 shadow-[var(--shadow-border)]">
-                      <div className="flex min-w-0 flex-1 items-center gap-2">
-                        <span className="w-5 text-center text-xs tabular-nums text-subtle">{index + 1}</span>
-                        <span className="truncate text-sm">{label}</span>
-                      </div>
-                      <button type="button" className="rounded-md p-1.5 text-muted hover:bg-fg/8 hover:text-fg disabled:opacity-30" onClick={() => moveTranslationProvider(provider.id, "up")} disabled={index === 0} aria-label={`Move ${label} up`}>↑</button>
-                      <button type="button" className="rounded-md p-1.5 text-muted hover:bg-fg/8 hover:text-fg disabled:opacity-30" onClick={() => moveTranslationProvider(provider.id, "down")} disabled={index === translationProviders.length - 1} aria-label={`Move ${label} down`}>↓</button>
-                      <Switch checked={provider.enabled} onCheckedChange={(enabled) => setTranslationProviderEnabled(provider.id, enabled)} aria-label={`Enable ${label}`} />
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
+            <OfflineTranslationSettings />
 
             <section className="space-y-3">
               <div className="space-y-3">

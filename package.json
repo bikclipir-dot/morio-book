@@ -20,7 +20,10 @@
       "package.json",
       "vite.config.ts",
       "dist/**/*",
-      ".vercel/output/**/*"
+      ".vercel/output/**/*",
+      "!electron/offline-translate/.venv/**/*",
+      "!electron/offline-translate/build/**/*",
+      "!electron/offline-translate/dist/**/*"
     ],
     "win": {
       "target": [
@@ -36,7 +39,13 @@
     },
     "directories": {
       "output": "release"
-    }
+    },
+    "extraResources": [
+      {
+        "from": "electron/offline-translate/dist/offline-translate-helper.exe",
+        "to": "offline-translate/offline-translate-helper.exe"
+      }
+    ]
   },
   "overrides": {
     "nf3": "0.3.17"
@@ -49,8 +58,9 @@
     "preview": "node scripts/with-app-env.mjs vite preview",
     "preview:restart": "node scripts/preview.mjs restart",
     "preview:stop": "node scripts/preview.mjs stop",
-    "desktop": "npm run build && electron-builder --win",
-    "desktop:dev": "electron electron/main.cjs",
+    "desktop": "npm run build && npm run build:offline-translate && electron-builder --win",
+    "desktop:dev": "npm run build:offline-translate && electron electron/main.cjs",
+    "build:offline-translate": "node scripts/build-offline-translate.mjs",
     "typecheck": "tsc --noEmit",
     "check:auth": "node scripts/check-auth-invariant.mjs",
     "test": "node --test 'scripts/**/*.test.mjs' && node --experimental-strip-types --test src/lib/app-data/app-data.test.ts src/lib/app-data/readiness-schedule.test.ts src/lib/auth/gate-identity.test.ts src/lib/auth/sign-in-gate.test.ts",
