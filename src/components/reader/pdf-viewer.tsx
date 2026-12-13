@@ -49,6 +49,7 @@ type PdfViewerProps = {
   onTextItems?: (items: string[]) => void;
   onTextBlocks?: (blocks: TextBlock[], pageNumber: number) => void;
   translatedBlocks?: Array<TextBlock & { translation: string }> | null;
+  ocrBlocks?: TextBlock[];
   className?: string;
 };
 
@@ -66,12 +67,14 @@ export function PdfViewer({
   onTextItems,
   onTextBlocks,
   translatedBlocks,
+  ocrBlocks = [],
   className,
 }: PdfViewerProps) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const pageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const textLayerRef = useRef<HTMLDivElement>(null);
+  const ocrLayerRef = useRef<HTMLDivElement>(null);
   const pdfRef = useRef<PDFDocumentProxy | null>(null);
   const renderTaskRef = useRef<RenderTask | null>(null);
   const onNumPagesRef = useRef(onNumPages);
@@ -366,15 +369,18 @@ export function PdfViewer({
   }
 
   function commitSelection(x: number, y: number) {
-    const layer = textLayerRef.current;
-    if (!layer) return;
+    const pageEl = pageRef.current;
+    if (!pageEl) return;
     const sel = window.getSelection();
     if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
       onSelectionRef.current(null);
       return;
     }
     const anchor = sel.anchorNode;
-    if (!anchor || !layer.contains(anchor)) {
+    if (
+      !anchor ||
+      (!textLayerRef.current?.contains(anchor) && !ocrLayerRef.current?.contains(anchor))
+    ) {
       onSelectionRef.current(null);
       return;
     }
@@ -384,8 +390,6 @@ export function PdfViewer({
       return;
     }
     const range = sel.getRangeAt(0);
-    const pageEl = pageRef.current;
-    if (!pageEl) return;
     const pageBox = pageEl.getBoundingClientRect();
     const rects: OverlayRect[] = [...range.getClientRects()]
       .filter((rect) => rect.width > 1 && rect.height > 1)
@@ -418,7 +422,12 @@ export function PdfViewer({
     const handleSelectionChange = () => {
       const selection = window.getSelection();
       const anchor = selection?.anchorNode;
-      if (anchor && textLayerRef.current?.contains(anchor)) scheduleSelectionCommit();
+      if (
+        anchor &&
+        (textLayerRef.current?.contains(anchor) || ocrLayerRef.current?.contains(anchor))
+      ) {
+        scheduleSelectionCommit();
+      }
     };
     document.addEventListener("selectionchange", handleSelectionChange);
     return () => {
@@ -491,6 +500,34 @@ export function PdfViewer({
         >
           <canvas ref={canvasRef} className={cn("pdf-canvas block h-full w-full", pdfDarkMode && "pdf-canvas-dark")} />
           <div ref={textLayerRef} className={cn("textLayer", translatedBlocks?.length && "translated-source-hidden")} />
+          {ocrBlocks.length ? (
+            <div
+              ref={ocrLayerRef}
+              aria-hidden="true"
+              className="absolute inset-0 z-[2]"
+              style={{ visibility: translatedBlocks?.length ? "hidden" : "visible" }}
+            >
+              {ocrBlocks.map((block, index) => (
+                <span
+                  key={`${block.paragraphSignature ?? index}-${index}`}
+                  className="absolute select-text text-transparent"
+                  style={{
+                    left: block.rect.left,
+                    top: block.rect.top,
+                    width: Math.max(block.rect.width, 1),
+                    height: Math.max(block.rect.height, 1),
+                    fontSize: block.fontSize,
+                    lineHeight: 1.15,
+                    whiteSpace: "pre-wrap",
+                    overflowWrap: "anywhere",
+                    cursor: "text",
+                  }}
+                >
+                  {block.text}
+                </span>
+              ))}
+            </div>
+          ) : null}
   {translatedBlocks?.map((block, index) => {
   const blockWidth = Math.max(block.rect.width, 24);
   const originalFontSize = Math.max(block.fontSize, 10);
