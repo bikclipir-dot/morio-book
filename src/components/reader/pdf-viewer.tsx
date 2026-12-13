@@ -357,6 +357,112 @@ export function PdfViewer({
     };
   }, [docGen, page, viewWidth]);
 
+  useEffect(() => {
+    if (!translatedBlocks?.length) return;
+    const isOcrTranslation = translatedBlocks.some((block) => block.paragraphSignature?.startsWith("ocr-"));
+    const layer = isOcrTranslation ? ocrLayerRef.current : textLayerRef.current;
+    if (!layer) return;
+
+    const normalize = (text: string) => text.replace(/\s+/g, " ").trim().toLocaleLowerCase();
+    const spans = Array.from(layer.querySelectorAll<HTMLSpanElement>("span"))
+      .filter((span) => (span.style.left || span.style.top) && Boolean(span.textContent?.trim()));
+    const used = new Set<HTMLSpanElement>();
+    const pageBox = pageRef.current?.getBoundingClientRect();
+    const scale = pageBox && pageSize.width > 0 ? pageBox.width / pageSize.width : 1;
+    const canvas = canvasRef.current;
+    const context = canvas?.getContext("2d");
+    const canvasScaleX = canvas && pageSize.width > 0 ? canvas.width / pageSize.width : 1;
+    const canvasScaleY = canvas && pageSize.height > 0 ? canvas.height / pageSize.height : 1;
+    const inserted: Array<{ span: HTMLSpanElement; child: HTMLSpanElement; ariaLabel: string | null }> = [];
+
+    const sampleColors = (rect: OverlayRect) => {
+      const page = pageRef.current;
+      const fallback = {
+        background: page ? getComputedStyle(page).backgroundColor : "transparent",
+        foreground: pdfDarkMode ? "var(--ink-on-dark)" : "var(--ink)",
+      };
+      if (!canvas || !context) return fallback;
+
+      const x = Math.max(0, Math.min(canvas.width - 1, Math.floor((rect.left - 2) * canvasScaleX)));
+      const y = Math.max(0, Math.min(canvas.height - 1, Math.floor((rect.top + rect.height / 2) * canvasScaleY)));
+      const left = Math.max(0, Math.min(canvas.width - 1, Math.floor(rect.left * canvasScaleX)));
+      const top = Math.max(0, Math.min(canvas.height - 1, Math.floor(rect.top * canvasScaleY)));
+      const width = Math.max(1, Math.min(canvas.width - left, Math.ceil(rect.width * canvasScaleX)));
+      const height = Math.max(1, Math.min(canvas.height - top, Math.ceil(rect.height * canvasScaleY)));
+      try {
+        const backgroundPixel = context.getImageData(x, y, 1, 1).data;
+        const area = context.getImageData(left, top, width, height).data;
+        const toRgb = (red: number, green: number, blue: number) => {
+          const channel = (value: number) => pdfDarkMode ? Math.round(value * 0.1 + (255 - value) * 0.9) : value;
+          return `rgb(${channel(red)} ${channel(green)} ${channel(blue)})`;
+        };
+        const background = [backgroundPixel[0], backgroundPixel[1], backgroundPixel[2]];
+        let foreground = background;
+        let strongestContrast = 0;
+        const stepX = Math.max(1, Math.floor(width / 120));
+        const stepY = Math.max(1, Math.floor(height / 24));
+        for (let sampleY = 0; sampleY < height; sampleY += stepY) {
+          for (let sampleX = 0; sampleX < width; sampleX += stepX) {
+            const offset = (sampleY * width + sampleX) * 4;
+            const pixel = [area[offset], area[offset + 1], area[offset + 2]];
+            const contrast = pixel.reduce((sum, channel, index) => sum + Math.abs(channel - background[index]), 0);
+            if (contrast > strongestContrast) {
+              strongestContrast = contrast;
+              foreground = pixel;
+            }
+          }
+        }
+        return {
+          background: toRgb(background[0], background[1], background[2]),
+          foreground: strongestContrast > 48 ? toRgb(foreground[0], foreground[1], foreground[2]) : fallback.foreground,
+        };
+      } catch {
+        return fallback;
+      }
+    };
+
+    for (const block of translatedBlocks) {
+      if (!block.translation.trim()) continue;
+      const sourceText = normalize(block.text);
+      let span = spans.find((candidate) => !used.has(candidate) && normalize(candidate.textContent ?? "") === sourceText);
+      if (!span && pageBox) {
+        let nearestDistance = Number.POSITIVE_INFINITY;
+        for (const candidate of spans) {
+          if (used.has(candidate)) continue;
+          const bounds = candidate.getBoundingClientRect();
+          const left = (bounds.left - pageBox.left) / scale;
+          const top = (bounds.top - pageBox.top) / scale;
+          const distance = Math.abs(left - block.rect.left) + Math.abs(top - block.rect.top) * 1.5;
+          if (distance < nearestDistance) {
+            nearestDistance = distance;
+            span = candidate;
+          }
+        }
+      }
+      if (!span) continue;
+
+      used.add(span);
+      const child = document.createElement("span");
+      child.className = "translated-inline";
+      child.dir = "auto";
+      child.textContent = block.translation;
+      const colors = sampleColors(block.rect);
+      child.style.backgroundColor = colors.background;
+      child.style.color = colors.foreground;
+      inserted.push({ span, child, ariaLabel: span.getAttribute("aria-label") });
+      span.setAttribute("aria-label", block.translation);
+      span.appendChild(child);
+    }
+
+    return () => {
+      for (const item of inserted) {
+        item.child.remove();
+        if (item.ariaLabel === null) item.span.removeAttribute("aria-label");
+        else item.span.setAttribute("aria-label", item.ariaLabel);
+      }
+    };
+  }, [pageSize.height, pageSize.width, pdfDarkMode, status, translatedBlocks]);
+
   const selectionPointRef = useRef({ x: 0, y: 0 });
   const selectionFrameRef = useRef<number | null>(null);
 
@@ -510,13 +616,12 @@ export function PdfViewer({
             }}
           >
           <canvas ref={canvasRef} className={cn("pdf-canvas block h-full w-full", pdfDarkMode && "pdf-canvas-dark")} />
-          <div ref={textLayerRef} className={cn("textLayer", translatedBlocks?.length && "translated-source-hidden")} />
+          <div ref={textLayerRef} className="textLayer" />
           {ocrBlocks.length ? (
             <div
               ref={ocrLayerRef}
-              aria-hidden="true"
+              aria-hidden={!translatedBlocks?.length}
               className="absolute inset-0 z-[2]"
-              style={{ visibility: translatedBlocks?.length ? "hidden" : "visible" }}
             >
               {ocrBlocks.flatMap((block, blockIndex) =>
                 (block.parts?.length ? block.parts : [{ text: block.text, rect: block.rect, fontSize: block.fontSize }]).map((line, lineIndex) => (
@@ -541,28 +646,7 @@ export function PdfViewer({
               )}
             </div>
           ) : null}
-  {translatedBlocks?.map((block, index) => {
-  const fontSize = block.fontSize;
-  return (
-  <div
-  key={`${index}-${block.text.slice(0, 12)}`}
-  className="translated-block"
-              dir="auto"
-              aria-label="Translated paragraph"
-              style={{
-                left: block.rect.left,
-                top: block.rect.top - fontSize * 0.75,
-                minHeight: fontSize * 1.35,
-  fontSize,
-                fontFamily: "Vazirmatn",
-                fontWeight: block.fontWeight,
-                fontStyle: block.fontStyle,
-              }}
-  >
-  {block.translation}
-  </div>
-  );
-  })}
+
 {status === "loading" ? (
   <div className="absolute inset-0 z-10 flex items-center justify-center bg-paper/80 text-sm text-muted">
   Opening page…
