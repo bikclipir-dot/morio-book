@@ -62,14 +62,19 @@ export async function recognizePageImage(dataUrl: string, pageWidth: number, pag
 
     const scaleX = pageWidth / Math.max(parsedPage.width, 1);
     const scaleY = pageHeight / Math.max(parsedPage.height, 1);
-    const lines = parsedPage.textItems.map((item) => ({
-      text: item.text.replace(/\s+/g, " ").trim(),
-      left: item.x * scaleX,
-      top: item.y * scaleY,
-      width: item.width * scaleX,
-      height: item.height * scaleY,
-      fontSize: Math.max((item.fontSize ?? item.height ?? 12) * scaleY, 10),
-    }));
+    const lines = parsedPage.textItems.map((item) => {
+      const detectedFontSize = (item.fontSize ?? item.height ?? 12) * scaleY;
+      // OCRia's body-size estimates track line boxes more than glyph height.
+      const fontCorrection = detectedFontSize >= 14 && detectedFontSize < 20 ? 0.78 : 0.9;
+      return {
+        text: item.text.replace(/\s+/g, " ").trim(),
+        left: item.x * scaleX,
+        top: item.y * scaleY,
+        width: item.width * scaleX,
+        height: item.height * scaleY,
+        fontSize: Math.max(detectedFontSize * fontCorrection, 5),
+      };
+    });
     const layoutBlocks = (parsedPage as typeof parsedPage & {
       blocks?: Array<Record<string, unknown>>;
     }).blocks ?? [];
@@ -115,7 +120,7 @@ export async function recognizePageImage(dataUrl: string, pageWidth: number, pag
         top,
         width: right - left,
         height: bottom - top,
-        fontSize: Math.max(10, Math.min(...ordered.map((line) => line.fontSize))),
+        fontSize: Math.max(5, Math.min(...ordered.map((line) => line.fontSize))),
         parts: ordered.map((line) => ({
           text: line.text,
           rect: { left: line.left, top: line.top, width: line.width, height: line.height },

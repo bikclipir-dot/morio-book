@@ -750,6 +750,10 @@ function ReaderShell() {
           }}
           onTextItems={setPageTextItems}
           onTextBlocks={(blocks, pageNumber) => {
+            if (
+              pageBlocksPage === pageNumber &&
+              pageBlocks.some((block) => block.paragraphSignature?.startsWith("ocr-"))
+            ) return;
             setPageBlocks(blocks);
             setPageBlocksPage(pageNumber);
             setTranslatedBlocks((previous) => {
