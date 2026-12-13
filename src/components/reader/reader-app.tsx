@@ -21,6 +21,7 @@ import {
   ChevronDown,
   PanelLeft,
   Bookmark,
+  ScanText,
   Volume2,
   Play,
   Pause,
@@ -38,6 +39,7 @@ import {
   useSettings,
 } from "@/lib/store";
 import { translateText } from "@/lib/translate";
+import { recognizePageImage } from "@/lib/offline-ocr";
 import { cn } from "@/lib/utils";
 import { SpeechPlayer } from "./speech-player";
 import {
@@ -79,6 +81,7 @@ function ReaderShell() {
   const mode = useSettings((s) => s.mode);
   const setMode = useSettings((s) => s.setMode);
   const autoTranslate = useSettings((s) => s.autoTranslate);
+  const autoOcr = useSettings((s) => s.autoOcr);
   const page = useSettings((s) => s.page);
   const zoom = useSettings((s) => s.zoom);
   const pdfSource = useSettings((s) => s.pdfSource);
@@ -86,6 +89,7 @@ function ReaderShell() {
   const history = useSettings((s) => s.history);
   const translationProviders = useSettings((s) => s.translationProviders);
   const setTheme = useSettings((s) => s.setTheme);
+  const setAutoOcr = useSettings((s) => s.setAutoOcr);
   const setPage = useSettings((s) => s.setPage);
   const setZoom = useSettings((s) => s.setZoom);
   const setPdfSource = useSettings((s) => s.setPdfSource);
@@ -123,7 +127,11 @@ function ReaderShell() {
   const [pageTextItems, setPageTextItems] = useState<string[]>([]);
   const [translatedPageText, setTranslatedPageText] = useState<string | null>(null);
   const [pageBlocks, setPageBlocks] = useState<TextBlock[]>([]);
+  const [pageBlocksPage, setPageBlocksPage] = useState(0);
   const [pageImage, setPageImage] = useState<string | null>(null);
+  const [pageImagePage, setPageImagePage] = useState(0);
+  const [pageImageSize, setPageImageSize] = useState({ width: 0, height: 0 });
+  const [ocrRunning, setOcrRunning] = useState(false);
   const [translatedBlocks, setTranslatedBlocks] = useState<Array<TextBlock & { translation: string }> | null>(null);
   const [pageTranslating, setPageTranslating] = useState(false);
   const [floatCard, setFloatCard] = useState<{
@@ -134,6 +142,10 @@ function ReaderShell() {
   } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const translatingFor = useRef<string | null>(null);
+  const activePageRef = useRef(page);
+  const autoOcrPageRef = useRef<number | null>(null);
+  const autoTranslatePageRef = useRef("");
+  activePageRef.current = page;
   const [speechText, setSpeechText] = useState<{ text: string; label: string; lang: string } | null>(null);
   const stopSpeech = useCallback(() => {
     setSpeechText(null);
@@ -278,17 +290,13 @@ function ReaderShell() {
       setFloatCard(null);
       setPending(payload);
       setError(null);
-      if (autoTranslate) {
-        void runTranslate(payload);
-        return;
-      }
       const pad = 12;
       const x = Math.min(window.innerWidth - 140, payload.mouseX + pad);
       const y = Math.min(window.innerHeight - 56, payload.mouseY + pad);
       setBtnPos({ x: Math.max(8, x), y: Math.max(8, y) });
       setShowBtn(true);
     },
-    [autoTranslate, runTranslate],
+    [],
   );
 
   async function onPickFile(file: File | undefined) {
@@ -304,8 +312,8 @@ function ReaderShell() {
   }
 
 
-  async function translateWholePage() {
-    if (translatedBlocks) {
+  const translateWholePage = useCallback(async (forceTranslate = false) => {
+    if (!forceTranslate && translatedBlocks?.some((block) => block.translation.trim())) {
       setTranslatedBlocks(null);
       setTranslatedPageText(null);
         setCurrent(null);
@@ -355,7 +363,67 @@ function ReaderShell() {
     } finally {
       setPageTranslating(false);
     }
-  }
+  }, [addHistory, pageBlocks, pageTranslating, sourceLang, targetLang, translatedBlocks, translationProviders]);
+
+  const runPageOcr = useCallback(async () => {
+    const requestedPage = page;
+    if (!pageImage || pageImagePage !== requestedPage || !pageImageSize.width || !pageImageSize.height || ocrRunning) return;
+    autoOcrPageRef.current = requestedPage;
+    setOcrRunning(true);
+    setError(null);
+    try {
+      const result = await recognizePageImage(pageImage, pageImageSize.width, pageImageSize.height);
+      if (activePageRef.current !== requestedPage) return;
+      if (!result.items.length) throw new Error("No readable text was found on this page.");
+      const blocks: TextBlock[] = result.items.map((item, index) => {
+        const rect = { left: item.left, top: item.top, width: item.width, height: item.height };
+        return {
+          text: item.text,
+        rect,
+        parts: item.parts,
+        paragraphSignature: `ocr-${requestedPage}-${index}`,
+          fontSize: item.fontSize,
+          fontFamily: "sans-serif",
+          fontWeight: "400",
+          fontStyle: "normal",
+          color: "currentColor",
+        };
+      });
+      setPageText(result.text);
+      setPageTextItems(result.items.map((item) => item.text));
+      setPageBlocks(blocks);
+      setPageBlocksPage(requestedPage);
+      setTranslatedBlocks(null);
+      setTranslatedPageText(null);
+      setCurrent(null);
+    } catch (ocrError) {
+      if (activePageRef.current === requestedPage) {
+        setError(ocrError instanceof Error ? ocrError.message : "Offline OCR could not read this page.");
+      }
+    } finally {
+      setOcrRunning(false);
+    }
+  }, [ocrRunning, page, pageImage, pageImagePage, pageImageSize.height, pageImageSize.width]);
+
+  useEffect(() => {
+    autoOcrPageRef.current = null;
+    autoTranslatePageRef.current = "";
+  }, [page]);
+
+  useEffect(() => {
+    if (!autoOcr || pageImagePage !== page || pageBlocksPage !== page || pageBlocks.length > 0 || ocrRunning) return;
+    if (autoOcrPageRef.current === page) return;
+    autoOcrPageRef.current = page;
+    void runPageOcr();
+  }, [autoOcr, page, pageBlocks.length, pageBlocksPage, pageImagePage, ocrRunning, runPageOcr]);
+
+  useEffect(() => {
+    if (!autoTranslate || pageBlocksPage !== page || !pageBlocks.length || pageTranslating) return;
+    const key = `${page}:${sourceLang}:${targetLang}`;
+    if (autoTranslatePageRef.current === key) return;
+    autoTranslatePageRef.current = key;
+    void translateWholePage(true);
+  }, [autoTranslate, page, pageBlocks, pageBlocksPage, pageTranslating, sourceLang, targetLang, translateWholePage]);
 
   const split = mode === "split";
 
@@ -519,6 +587,17 @@ function ReaderShell() {
           <Button
             variant="ghost"
             size="icon-sm"
+            aria-label={ocrRunning ? "Recognizing page text" : "Run OCR on this page"}
+            aria-busy={ocrRunning}
+            title={ocrRunning ? "Recognizing page text" : "Run OCR on this page"}
+            disabled={ocrRunning || !pageImage || pageImagePage !== page}
+            onClick={() => void runPageOcr()}
+          >
+            {ocrRunning ? <LoaderCircle className="size-4 animate-spin" /> : <ScanText className="size-4" />}
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-sm"
             aria-label={translatedBlocks ? "Restore original" : "Translate page"}
             disabled={pageTranslating || (!translatedBlocks && !pageBlocks.length)}
             onClick={() => void translateWholePage()}
@@ -583,7 +662,8 @@ function ReaderShell() {
       </div>
       <div className="reader-mobile-dock fixed inset-x-2 bottom-2 z-40 flex items-center gap-1 rounded-2xl border border-white/15 bg-[var(--header)]/90 p-1.5 text-white shadow-[var(--shadow-float)] backdrop-blur-2xl sm:hidden" dir="ltr">
 
-        <Button className="min-w-0 flex-1" variant="ghost" size="icon-sm" aria-label={translatedBlocks ? "Restore original" : "Translate page"} disabled={pageTranslating || (!translatedBlocks && !pageBlocks.length)} onClick={() => void translateWholePage()}>{pageTranslating ? <LoaderCircle className="size-4 animate-spin" /> : translatedPageText ? <RotateCcw className="size-4" /> : <Languages className="size-4" />}</Button>
+        <Button className="min-w-0 flex-1" variant="ghost" size="icon-sm" aria-label={ocrRunning ? "Recognizing page text" : "Run OCR on this page"} aria-busy={ocrRunning} title={ocrRunning ? "Recognizing page text" : "Run OCR on this page"} disabled={ocrRunning || !pageImage || pageImagePage !== page} onClick={() => void runPageOcr()}>{ocrRunning ? <LoaderCircle className="size-4 animate-spin" /> : <ScanText className="size-4" />}</Button>
+  <Button className="min-w-0 flex-1" variant="ghost" size="icon-sm" aria-label={translatedBlocks ? "Restore original" : "Translate page"} disabled={pageTranslating || (!translatedBlocks && !pageBlocks.length)} onClick={() => void translateWholePage()}>{pageTranslating ? <LoaderCircle className="size-4 animate-spin" /> : translatedPageText ? <RotateCcw className="size-4" /> : <Languages className="size-4" />}</Button>
         <Button className="min-w-0 flex-1" variant="ghost" size="icon-sm" aria-label="Read whole page" disabled={loading || !(translatedPageText?.trim() || pageBlocks.length || pageText.trim())} onClick={() => speakText((translatedPageText && translatedPageText.trim()) || pageBlocks.map((block) => block.text).join("\\n\\n") || pageText, "Whole page", translatedPageText ? targetLang : sourceLang)}><Volume2 className="size-4" /></Button>
         <Button className="min-w-0 flex-1" variant="ghost" size="icon-sm" aria-label="Open another PDF" onClick={() => fileRef.current?.click()}><FileUp className="size-4" /></Button>
         <Button className="min-w-0 flex-1" variant="ghost" size="icon-sm" aria-label={theme === "dark" ? "Light mode" : "Dark mode"} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}</Button>
@@ -638,13 +718,18 @@ function ReaderShell() {
           onSelection={handleSelection}
           pdfDarkMode={pdfDarkMode}
           onPageText={setPageText}
-          onPageImage={setPageImage}
+          onPageImage={(image, width, height, pageNumber) => {
+            setPageImage(image);
+            setPageImageSize({ width, height });
+            setPageImagePage(pageNumber);
+          }}
           onTextItems={setPageTextItems}
-          onTextBlocks={(blocks) => {
+          onTextBlocks={(blocks, pageNumber) => {
             setPageBlocks(blocks);
+            setPageBlocksPage(pageNumber);
             setTranslatedBlocks((previous) => {
               if (!previous) return previous;
-              return blocks.map((block, index) => {
+              const next = blocks.map((block, index) => {
                 const previousBlock = previous[index];
                 return {
                   ...block,
@@ -654,6 +739,7 @@ function ReaderShell() {
                       : "",
                 };
               }).filter((block) => block.translation.trim());
+              return next.length ? next : null;
             });
           }}
           translatedBlocks={translatedBlocks}
@@ -878,6 +964,7 @@ function SettingsDialog({
   const targetLang = useSettings((s) => s.targetLang);
   const mode = useSettings((s) => s.mode);
   const autoTranslate = useSettings((s) => s.autoTranslate);
+  const autoOcr = useSettings((s) => s.autoOcr);
   const theme = useSettings((s) => s.theme);
   const pdfDarkMode = useSettings((s) => s.pdfDarkMode);
   const zoom = useSettings((s) => s.zoom);
@@ -888,6 +975,7 @@ function SettingsDialog({
   const setTargetLang = useSettings((s) => s.setTargetLang);
   const setMode = useSettings((s) => s.setMode);
   const setAutoTranslate = useSettings((s) => s.setAutoTranslate);
+  const setAutoOcr = useSettings((s) => s.setAutoOcr);
   const setTheme = useSettings((s) => s.setTheme);
   const setPdfDarkMode = useSettings((s) => s.setPdfDarkMode);
   const setZoom = useSettings((s) => s.setZoom);
@@ -968,18 +1056,22 @@ function SettingsDialog({
             </section>
 
             <section className="space-y-3">
-              <div className="flex items-center justify-between gap-3 rounded-xl bg-bg px-3 py-3 shadow-[var(--shadow-border)]">
-                <div>
-                  <p className="text-sm font-medium">Auto-translate</p>
-                  <p className="text-[11px] text-subtle">
-                    Translate automatically after a selection is completed.
-                  </p>
+              <div className="space-y-3">
+                <h3 className="text-xs font-medium text-muted">Automatic page actions</h3>
+                <div className="flex items-center justify-between gap-3 rounded-xl bg-bg px-3 py-3 shadow-[var(--shadow-border)]">
+                  <div>
+                    <p className="text-sm font-medium">Auto OCR</p>
+                    <p className="text-[11px] text-subtle">Recognize scanned pages when you open them.</p>
+                  </div>
+                  <Switch checked={autoOcr} onCheckedChange={setAutoOcr} aria-label="Auto OCR" />
                 </div>
-                <Switch
-                  checked={autoTranslate}
-                  onCheckedChange={setAutoTranslate}
-                  aria-label="Auto-translate"
-                />
+                <div className="flex items-center justify-between gap-3 rounded-xl bg-bg px-3 py-3 shadow-[var(--shadow-border)]">
+                  <div>
+                    <p className="text-sm font-medium">Auto-translate</p>
+                    <p className="text-[11px] text-subtle">Translate each page when you open it.</p>
+                  </div>
+                  <Switch checked={autoTranslate} onCheckedChange={setAutoTranslate} aria-label="Auto-translate" />
+                </div>
               </div>
               <div className="flex flex-col items-stretch gap-2 rounded-xl bg-bg px-3 py-3 shadow-[var(--shadow-border)] sm:flex-row sm:items-center sm:justify-between sm:gap-3">
                 <div>
