@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent, type PointerEvent, type WheelEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type WheelEvent } from "react";
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
 import { cn } from "@/lib/utils";
 
@@ -93,6 +93,7 @@ export function PdfViewer({
   const [status, setStatus] = useState<"empty" | "loading" | "ready" | "error">("empty");
   const [error, setError] = useState<string | null>(null);
   const [pageSize, setPageSize] = useState({ width: 396, height: 612 });
+  const [fitScale, setFitScale] = useState(1);
   const [viewWidth, setViewWidth] = useState(0);
   const [docGen, setDocGen] = useState(0);
 
@@ -196,9 +197,9 @@ export function PdfViewer({
       if (cancelled) return;
 
       const available = Math.max(260, viewWidth - 40);
-      const base = pdfPage.getViewport({ scale: 1 });
-      const scale = (available / base.width) * zoom;
-      const viewport = pdfPage.getViewport({ scale });
+      const fitScale = available / pdfPage.getViewport({ scale: 1 }).width;
+      const viewport = pdfPage.getViewport({ scale: 1 });
+      setFitScale(fitScale);
       setPageSize({ width: viewport.width, height: viewport.height });
 
       const canvas = canvasRef.current;
@@ -206,12 +207,12 @@ export function PdfViewer({
       const pageEl = pageRef.current;
       if (!canvas || !textLayerDiv || !pageEl) return;
 
-      const outputScale = window.devicePixelRatio || 1;
+      const outputScale = (window.devicePixelRatio || 1) * fitScale;
       canvas.width = Math.floor(viewport.width * outputScale);
       canvas.height = Math.floor(viewport.height * outputScale);
       canvas.style.width = `${Math.floor(viewport.width)}px`;
       canvas.style.height = `${Math.floor(viewport.height)}px`;
-      pageEl.style.setProperty("--total-scale-factor", String(scale));
+      pageEl.style.setProperty("--total-scale-factor", "1");
       pageEl.style.width = `${Math.floor(viewport.width)}px`;
       pageEl.style.height = `${Math.floor(viewport.height)}px`;
 
@@ -266,7 +267,7 @@ export function PdfViewer({
         }
         const style = textContent.styles[item.fontName];
         const [, , , scaleY, x, y] = item.transform;
-        const fontSize = Math.max(8, Math.abs(scaleY) * scale);
+        const fontSize = Math.max(8, Math.abs(scaleY));
         const itemBottom = y - (item.height || Math.abs(scaleY));
         const itemRight = x + item.width;
         const points = [
@@ -354,7 +355,7 @@ export function PdfViewer({
       cancelled = true;
       renderTaskRef.current?.cancel();
     };
-  }, [docGen, page, zoom, viewWidth]);
+  }, [docGen, page, viewWidth]);
 
   const selectionPointRef = useRef({ x: 0, y: 0 });
   const selectionFrameRef = useRef<number | null>(null);
@@ -391,13 +392,14 @@ export function PdfViewer({
     }
     const range = sel.getRangeAt(0);
     const pageBox = pageEl.getBoundingClientRect();
+    const coordinateScale = pageBox.width / Math.max(pageSize.width, 1);
     const rects: OverlayRect[] = [...range.getClientRects()]
       .filter((rect) => rect.width > 1 && rect.height > 1)
       .map((rect) => ({
-        left: rect.left - pageBox.left,
-        top: rect.top - pageBox.top,
-        width: rect.width,
-        height: rect.height,
+        left: (rect.left - pageBox.left) / coordinateScale,
+        top: (rect.top - pageBox.top) / coordinateScale,
+        width: rect.width / coordinateScale,
+        height: rect.height / coordinateScale,
       }));
     onSelectionRef.current({
       text,
@@ -438,6 +440,21 @@ export function PdfViewer({
 
   const pinchRef = useRef<{ distance: number; zoom: number } | null>(null);
   const pointersRef = useRef(new Map<number, { x: number; y: number }>());
+  const fittedTranslationSizes = useMemo(() => {
+    if (!translatedBlocks?.length || typeof document === "undefined") return [];
+    const context = document.createElement("canvas").getContext("2d");
+    if (!context) return translatedBlocks.map((block) => block.fontSize);
+
+    return translatedBlocks.map((block) => {
+      const fontSize = Math.max(block.fontSize, 4);
+      const width = Math.max(block.rect.width, 24);
+      context.font = `${block.fontWeight} ${fontSize}px Vazirmatn, sans-serif`;
+      context.direction = /[\u0590-\u08ff]/u.test(block.translation) ? "rtl" : "ltr";
+      const availableTextWidth = Math.max(width - fontSize * 0.56, 1);
+      const measuredTextWidth = context.measureText(block.translation).width;
+      return Math.max(4, Math.min(fontSize, fontSize * availableTextWidth / Math.max(measuredTextWidth, 1)));
+    });
+  }, [translatedBlocks]);
 
   function handleWheel(event: WheelEvent<HTMLDivElement>) {
     if (!event.ctrlKey) return;
@@ -487,17 +504,26 @@ export function PdfViewer({
       onPointerCancel={handlePointerEnd}
       onSelect={scheduleSelectionCommit}
     >
-      <div className="flex min-h-full justify-center p-4 sm:p-6">
+      <div className="flex min-h-full justify-start p-4 sm:p-6">
         <div
-          ref={pageRef}
-          className={cn("pdf-page relative bg-paper shadow-[var(--shadow-page)]", pdfDarkMode && "pdf-page-dark")}
+          className="relative mx-auto shrink-0"
           style={{
-            width: pageSize.width,
-            height: pageSize.height,
-            ["--scale-round-x" as string]: "1px",
-            ["--scale-round-y" as string]: "1px",
+            width: pageSize.width * fitScale * zoom,
+            height: pageSize.height * fitScale * zoom,
           }}
         >
+          <div
+            ref={pageRef}
+            className={cn("pdf-page absolute left-0 top-0 bg-paper shadow-[var(--shadow-page)]", pdfDarkMode && "pdf-page-dark")}
+            style={{
+              width: pageSize.width,
+              height: pageSize.height,
+              transform: `scale(${fitScale * zoom})`,
+              transformOrigin: "top left",
+              ["--scale-round-x" as string]: "1px",
+              ["--scale-round-y" as string]: "1px",
+            }}
+          >
           <canvas ref={canvasRef} className={cn("pdf-canvas block h-full w-full", pdfDarkMode && "pdf-canvas-dark")} />
           <div ref={textLayerRef} className={cn("textLayer", translatedBlocks?.length && "translated-source-hidden")} />
           {ocrBlocks.length ? (
@@ -531,7 +557,9 @@ export function PdfViewer({
             </div>
           ) : null}
   {translatedBlocks?.map((block, index) => {
-  const fontSize = block.fontSize;
+  if (!block.translation.trim()) return null;
+  const blockWidth = Math.max(block.rect.width, 24);
+  const fontSize = fittedTranslationSizes[index] ?? block.fontSize;
   return (
   <div
   key={`${index}-${block.text.slice(0, 12)}`}
@@ -540,8 +568,9 @@ export function PdfViewer({
               aria-label="Translated paragraph"
               style={{
                 left: block.rect.left,
-                top: block.rect.top - fontSize * 0.75,
-  minHeight: fontSize * 1.35,
+                top: block.rect.top - fontSize * 0.12,
+                width: blockWidth,
+                minHeight: fontSize * 1.35,
   fontSize,
                 fontFamily: "Vazirmatn",
                 fontWeight: block.fontWeight,
@@ -566,6 +595,7 @@ export function PdfViewer({
               {error}
             </div>
           ) : null}
+          </div>
         </div>
       </div>
     </div>
