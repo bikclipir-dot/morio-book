@@ -65,7 +65,7 @@ export async function recognizePageImage(dataUrl: string, pageWidth: number, pag
     const lines = parsedPage.textItems.map((item) => {
       const detectedFontSize = (item.fontSize ?? item.height ?? 12) * scaleY;
       // OCRia's body-size estimates track line boxes more than glyph height.
-      const fontCorrection = 0.62;
+      const fontCorrection = detectedFontSize >= 14 && detectedFontSize < 20 ? 0.78 : 0.9;
       return {
         text: item.text.replace(/\s+/g, " ").trim(),
         left: item.x * scaleX,

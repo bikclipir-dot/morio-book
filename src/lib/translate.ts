@@ -1,33 +1,68 @@
-export type TranslateResult =
-  | { ok: true; text: string; detected?: string }
-  | { ok: false; error: string };
+export type TranslationCategory = "paragraph" | "selection";
 
-type TranslateInput = {
+export type TranslationBlock = {
+  id: string;
+  category: TranslationCategory;
   text: string;
+};
+
+export type TranslateInput = {
+  blocks: TranslationBlock[];
   sourceLang: string;
   targetLang: string;
 };
 
-export async function translateText(input: TranslateInput): Promise<TranslateResult> {
+export type TranslateResult =
+  | { ok: true; blocks: TranslationBlock[]; detected?: string }
+  | { ok: false; error: string };
+
+async function requestTranslation(input: TranslateInput): Promise<TranslateResult> {
   try {
-    const params = new URLSearchParams({
-      client: "gtx",
-      sl: input.sourceLang === "auto" ? "auto" : input.sourceLang,
-      tl: input.targetLang,
-      dt: "t",
-      q: input.text,
+    const response = await fetch("/api/translate", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
     });
-    const response = await fetch(`https://translate.googleapis.com/translate_a/single?${params.toString()}`);
-    if (!response.ok) throw new Error("Google unavailable");
-    const payload = await response.json() as unknown[];
-    const segments = Array.isArray(payload[0]) ? payload[0] : [];
-    const text = segments
-      .map((segment) => (Array.isArray(segment) && typeof segment[0] === "string" ? segment[0] : ""))
-      .join("")
-      .trim();
-    if (!text) throw new Error("Google returned no translation");
-    return { ok: true, text, detected: typeof payload[2] === "string" ? payload[2] : undefined };
+    const payload = await response.json() as {
+      ok?: boolean;
+      error?: string;
+      blocks?: unknown;
+      detected?: string;
+    };
+    if (!response.ok || payload.ok !== true || !Array.isArray(payload.blocks)) {
+      return {
+        ok: false,
+        error: payload.error || "ترجمه در دسترس نیست. دوباره تلاش کنید.",
+      };
+    }
+    const blocks = payload.blocks.filter((block): block is TranslationBlock =>
+      Boolean(block)
+      && typeof block === "object"
+      && typeof (block as TranslationBlock).id === "string"
+      && typeof (block as TranslationBlock).text === "string"
+      && typeof (block as TranslationBlock).category === "string",
+    );
+    if (blocks.length !== input.blocks.length) {
+      return { ok: false, error: "پاسخ دسته‌بندی‌شدهٔ ترجمه معتبر نیست." };
+    }
+    return { ok: true, blocks, detected: payload.detected };
   } catch {
-    return { ok: false, error: "ترجمه گوگل در دسترس نیست. دوباره تلاش کنید." };
+    return { ok: false, error: "اتصال به سرویس ترجمه برقرار نشد. اتصال اینترنت را بررسی کنید." };
   }
+}
+
+export function translateBatchText(input: TranslateInput) {
+  return requestTranslation(input);
+}
+
+export async function translateText(input: { text: string; sourceLang: string; targetLang: string }) {
+  const result = await requestTranslation({
+    sourceLang: input.sourceLang,
+    targetLang: input.targetLang,
+    blocks: [{ id: "selection", category: "selection", text: input.text }],
+  });
+  if (!result.ok) return result;
+  const translated = result.blocks[0]?.text;
+  if (!translated) return { ok: false as const, error: "پاسخ ترجمه خالی بود." };
+  return { ok: true as const, text: translated, detected: result.detected };
 }
