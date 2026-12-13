@@ -507,25 +507,27 @@ export function PdfViewer({
               className="absolute inset-0 z-[2]"
               style={{ visibility: translatedBlocks?.length ? "hidden" : "visible" }}
             >
-              {ocrBlocks.map((block, index) => (
-                <span
-                  key={`${block.paragraphSignature ?? index}-${index}`}
-                  className="absolute select-text text-transparent"
-                  style={{
-                    left: block.rect.left,
-                    top: block.rect.top,
-                    width: Math.max(block.rect.width, 1),
-                    height: Math.max(block.rect.height, 1),
-                    fontSize: block.fontSize,
-                    lineHeight: 1.15,
-                    whiteSpace: "pre-wrap",
-                    overflowWrap: "anywhere",
-                    cursor: "text",
-                  }}
-                >
-                  {block.text}
-                </span>
-              ))}
+              {ocrBlocks.flatMap((block, blockIndex) =>
+                (block.parts?.length ? block.parts : [{ text: block.text, rect: block.rect }]).map((line, lineIndex) => (
+                  <span
+                    key={`${block.paragraphSignature ?? blockIndex}-${lineIndex}`}
+                    dir="auto"
+                    className="absolute select-text text-transparent"
+                    style={{
+                      left: line.rect.left,
+                      top: line.rect.top,
+                      width: Math.max(line.rect.width, 1),
+                      height: Math.max(line.rect.height, 1),
+                      fontSize: block.fontSize,
+                      lineHeight: 1.15,
+                      whiteSpace: "pre",
+                      cursor: "text",
+                    }}
+                  >
+                    {line.text}{" "}
+                  </span>
+                )),
+              )}
             </div>
           ) : null}
   {translatedBlocks?.map((block, index) => {

@@ -49,6 +49,35 @@ import {
   type TextBlock,
 } from "./pdf-viewer";
 
+function distributeTranslationAcrossLines<T extends { text: string }>(
+  translation: string,
+  lines: T[],
+) {
+  if (!lines.length) return [];
+
+  const words = translation.trim().split(/\s+/).filter(Boolean);
+  const weights = lines.map((line) => Math.max(line.text.trim().length, 1));
+  const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+  const idealCounts = weights.map((weight) => (weight / totalWeight) * words.length);
+  const counts = idealCounts.map(Math.floor);
+  const remainingWords = words.length - counts.reduce((sum, count) => sum + count, 0);
+
+  const remainderOrder = idealCounts
+    .map((ideal, index) => ({ index, fraction: ideal - counts[index], weight: weights[index] }))
+    .sort((left, right) => right.fraction - left.fraction || right.weight - left.weight || left.index - right.index);
+
+  for (let index = 0; index < remainingWords; index += 1) {
+    counts[remainderOrder[index % remainderOrder.length].index] += 1;
+  }
+
+  let wordIndex = 0;
+  return lines.map((line, index) => {
+    const lineTranslation = words.slice(wordIndex, wordIndex + counts[index]).join(" ");
+    wordIndex += counts[index];
+    return { ...line, translation: lineTranslation };
+  });
+}
+
 function BookmarkTree({ items, onSelect }: { items: PdfBookmark[]; onSelect: (page: number) => void }) {
   return (
     <ul className="space-y-0.5">
@@ -334,28 +363,23 @@ function ReaderShell() {
           providers: translationProviders.filter((provider) => provider.enabled).map((provider) => provider.id),
         });
         if (!res.ok) throw new Error(res.error);
-        paragraphTranslations[index] = res.text.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim();
-        const parts = block.parts ?? [{ text: block.text, rect: block.rect }];
-        if (parts.length === 1) return { ...block, translation: res.text };
-        const words = res.text.trim().split(/\s+/).filter(Boolean);
-        const totalChars = parts.reduce((sum, part) => sum + part.text.length, 0) || 1;
-        let wordIndex = 0;
-        const segmented = parts.map((part, index) => {
-          const remainingParts = parts.length - index - 1;
-          const targetChars = Math.round((part.text.length / totalChars) * words.length);
-          const count = index === parts.length - 1
-            ? words.length - wordIndex
-            : Math.max(0, Math.min(words.length - wordIndex - remainingParts, targetChars));
-          const translation = words.slice(wordIndex, wordIndex + count).join(" ");
-          wordIndex += count;
-          return { ...block, text: part.text, rect: part.rect, translation, parts: undefined };
-        });
-        return segmented;
+        const paragraphTranslation = res.text.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim();
+        paragraphTranslations[index] = paragraphTranslation;
+        const lines = block.parts ?? [{ text: block.text, rect: block.rect }];
+        return distributeTranslationAcrossLines(paragraphTranslation, lines).map((line) => ({
+          ...block,
+          text: line.text,
+          rect: line.rect,
+          translation: line.translation,
+          parts: undefined,
+        }));
       })).then((items) => items.flat());
+      const fullPageTranslation = paragraphTranslations.join("\n\n");
+      const fullPageSource = blocks.map((block) => block.text).join("\n\n");
       setTranslatedBlocks(results);
-      setTranslatedPageText(paragraphTranslations.join("\n\n"));
-      setCurrent({ source: blocks.map((block) => block.text).join("\n\n"), translation: results.map((block) => block.translation).join("\n\n") });
-      addHistory({ source: blocks.map((block) => block.text).join("\n\n"), translation: results.map((block) => block.translation).join("\n\n"), sourceLang, targetLang });
+      setTranslatedPageText(fullPageTranslation);
+      setCurrent({ source: fullPageSource, translation: fullPageTranslation });
+      addHistory({ source: fullPageSource, translation: fullPageTranslation, sourceLang, targetLang });
       setSettingsOpen(false);
     } catch (error) {
       console.error("[v0] Page translation failed", error);
