@@ -1,4 +1,6 @@
 const { app, BrowserWindow, ipcMain, shell } = require("electron");
+const { spawn } = require("node:child_process");
+const readline = require("node:readline");
 const path = require("node:path");
 const { startServer } = require("./server.cjs");
 const { createWorker } = require("tesseract.js");
@@ -21,6 +23,108 @@ async function getOcrWorker() {
 app.commandLine.appendSwitch("enable-features", "CSSBackdropFilter");
 
 let localServer;
+let offlineHelper = null;
+let offlineRequestId = 0;
+const offlineRequests = new Map();
+
+function startOfflineHelper() {
+  if (offlineHelper) return offlineHelper;
+  const modelsDir = path.join(app.getPath("userData"), "offline-translation", "models");
+  fs.mkdirSync(modelsDir, { recursive: true });
+  const packagedHelper = path.join(process.resourcesPath, "offline-translate", "offline-translate-helper.exe");
+  let command;
+  let args;
+  if (app.isPackaged) {
+    if (!fs.existsSync(packagedHelper)) throw new Error("مترجم آفلاین همراه برنامه نصب نشده است.");
+    command = packagedHelper;
+    args = ["--models", modelsDir];
+  } else if (fs.existsSync(path.join(__dirname, "offline-translate", "dist", "offline-translate-helper.exe"))) {
+    command = path.join(__dirname, "offline-translate", "dist", "offline-translate-helper.exe");
+    args = ["--models", modelsDir];
+  } else {
+    command = process.env.PYTHON || (process.platform === "win32" ? "python" : "python3");
+    args = [path.join(__dirname, "offline-translate", "helper.py"), "--models", modelsDir];
+  }
+  const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+  const lines = readline.createInterface({ input: child.stdout });
+  lines.on("line", (line) => {
+    let message;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (message.event === "progress") {
+      for (const window of BrowserWindow.getAllWindows()) {
+        window.webContents.send("translation:offline-progress", {
+          language: message.language,
+          downloaded: message.downloaded,
+          total: message.total,
+        });
+      }
+      return;
+    }
+    const pending = offlineRequests.get(message.id);
+    if (!pending) return;
+    offlineRequests.delete(message.id);
+    if (message.error) pending.reject(new Error(String(message.error.message || "ترجمهٔ آفلاین انجام نشد.")));
+    else pending.resolve(message.result);
+  });
+  child.stderr.on("data", (chunk) => console.error("Offline translation helper:", String(chunk).trim()));
+  child.on("error", (error) => {
+    offlineHelper = null;
+    for (const [id, pending] of offlineRequests) {
+      offlineRequests.delete(id);
+      pending.reject(error);
+    }
+  });
+  child.on("exit", (code) => {
+    if (offlineHelper === child) offlineHelper = null;
+    const error = new Error(code === 0 ? "مترجم آفلاین بسته شد." : "اجرای مترجم آفلاین ناموفق بود.");
+    for (const [id, pending] of offlineRequests) {
+      offlineRequests.delete(id);
+      pending.reject(error);
+    }
+  });
+  offlineHelper = child;
+  return child;
+}
+
+function requestOfflineTranslator(method, params = {}) {
+  const child = startOfflineHelper();
+  const id = ++offlineRequestId;
+  return new Promise((resolve, reject) => {
+    offlineRequests.set(id, { resolve, reject });
+    child.stdin.write(`${JSON.stringify({ id, method, params })}\n`, (error) => {
+      if (!error) return;
+      offlineRequests.delete(id);
+      reject(error);
+    });
+  });
+}
+
+function isLanguageCode(value) {
+  return typeof value === "string" && /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$/.test(value);
+}
+
+ipcMain.handle("translation:offline-languages", () => requestOfflineTranslator("languages"));
+ipcMain.handle("translation:offline-download", (_event, language) => {
+  if (!isLanguageCode(language)) throw new Error("زبان انتخاب‌شده معتبر نیست.");
+  return requestOfflineTranslator("download", { language });
+});
+ipcMain.handle("translation:offline-translate", (_event, input) => {
+  if (!input || typeof input.text !== "string" || input.text.trim().length === 0 || input.text.length > 12000) {
+    throw new Error("متن برای ترجمه معتبر نیست.");
+  }
+  if (!isLanguageCode(input.sourceLang) || !isLanguageCode(input.targetLang)) {
+    throw new Error("زبان مبدا یا مقصد معتبر نیست.");
+  }
+  return requestOfflineTranslator("translate", {
+    text: input.text,
+    sourceLang: input.sourceLang,
+    targetLang: input.targetLang,
+  });
+});
 
 ipcMain.handle("ocr:recognize", async (_event, imageDataUrl) => {
   if (typeof imageDataUrl !== "string" || !imageDataUrl.startsWith("data:image/")) throw new Error("Invalid OCR image");
@@ -100,6 +204,10 @@ app.whenReady().then(() => {
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
+});
+
+app.on("before-quit", () => {
+  offlineHelper?.kill();
 });
 
 app.on("window-all-closed", () => {
