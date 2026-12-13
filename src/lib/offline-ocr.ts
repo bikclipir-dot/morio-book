@@ -32,6 +32,7 @@ function dataUrlToBytes(dataUrl: string) {
 export type OfflineOcrPart = {
   text: string;
   rect: { left: number; top: number; width: number; height: number };
+  fontSize: number;
 };
 
 export type OfflineOcrItem = {
@@ -118,6 +119,7 @@ export async function recognizePageImage(dataUrl: string, pageWidth: number, pag
         parts: ordered.map((line) => ({
           text: line.text,
           rect: { left: line.left, top: line.top, width: line.width, height: line.height },
+          fontSize: line.fontSize,
         })),
       };
     });

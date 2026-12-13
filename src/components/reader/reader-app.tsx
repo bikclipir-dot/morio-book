@@ -365,11 +365,12 @@ function ReaderShell() {
         if (!res.ok) throw new Error(res.error);
         const paragraphTranslation = res.text.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim();
         paragraphTranslations[index] = paragraphTranslation;
-        const lines = block.parts ?? [{ text: block.text, rect: block.rect }];
+        const lines = block.parts ?? [{ text: block.text, rect: block.rect, fontSize: block.fontSize }];
         return distributeTranslationAcrossLines(paragraphTranslation, lines).map((line) => ({
           ...block,
           text: line.text,
           rect: line.rect,
+          fontSize: line.fontSize ?? block.fontSize,
           translation: line.translation,
           parts: undefined,
         }));

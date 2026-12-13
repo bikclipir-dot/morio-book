@@ -25,7 +25,7 @@ export type PdfBookmark = {
 export type TextBlock = {
   text: string;
   rect: OverlayRect;
-  parts?: Array<{ text: string; rect: OverlayRect }>;
+  parts?: Array<{ text: string; rect: OverlayRect; fontSize?: number }>;
   paragraphSignature?: string;
 
   fontSize: number;
@@ -508,7 +508,7 @@ export function PdfViewer({
               style={{ visibility: translatedBlocks?.length ? "hidden" : "visible" }}
             >
               {ocrBlocks.flatMap((block, blockIndex) =>
-                (block.parts?.length ? block.parts : [{ text: block.text, rect: block.rect }]).map((line, lineIndex) => (
+                (block.parts?.length ? block.parts : [{ text: block.text, rect: block.rect, fontSize: block.fontSize }]).map((line, lineIndex) => (
                   <span
                     key={`${block.paragraphSignature ?? blockIndex}-${lineIndex}`}
                     dir="auto"
@@ -518,7 +518,7 @@ export function PdfViewer({
                       top: line.rect.top,
                       width: Math.max(line.rect.width, 1),
                       height: Math.max(line.rect.height, 1),
-                      fontSize: block.fontSize,
+                      fontSize: line.fontSize ?? block.fontSize,
                       lineHeight: 1.15,
                       whiteSpace: "pre",
                       cursor: "text",
@@ -531,12 +531,7 @@ export function PdfViewer({
             </div>
           ) : null}
   {translatedBlocks?.map((block, index) => {
-  const blockWidth = Math.max(block.rect.width, 24);
-  const originalFontSize = Math.max(block.fontSize, 10);
-  const estimatedWidth = block.translation.length * originalFontSize * 0.56;
-  const fittedFontSize = estimatedWidth > blockWidth
-    ? Math.max(7, (blockWidth / Math.max(estimatedWidth, 1)) * originalFontSize)
-    : originalFontSize;
+  const fontSize = block.fontSize;
   return (
   <div
   key={`${index}-${block.text.slice(0, 12)}`}
@@ -545,10 +540,9 @@ export function PdfViewer({
               aria-label="Translated paragraph"
               style={{
                 left: block.rect.left,
-                top: block.rect.top - fittedFontSize * 0.75,
-  width: blockWidth,
-  minHeight: fittedFontSize * 1.35,
-  fontSize: fittedFontSize,
+                top: block.rect.top - fontSize * 0.75,
+  minHeight: fontSize * 1.35,
+  fontSize,
                 fontFamily: "Vazirmatn",
                 fontWeight: block.fontWeight,
                 fontStyle: block.fontStyle,
