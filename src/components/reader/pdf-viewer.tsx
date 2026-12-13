@@ -35,10 +35,13 @@ export type TextBlock = {
   color: string;
 };
 
-function fitTranslationFontSize(span: HTMLSpanElement, text: string) {
-  const sourceSize = Number.parseFloat(getComputedStyle(span).fontSize) || 12;
-  const availableWidth = Math.max(span.offsetWidth || Number.parseFloat(span.style.width) || sourceSize, 1);
-  const availableHeight = Math.max(span.offsetHeight || Number.parseFloat(span.style.height) || sourceSize, 1);
+function fitTranslationFontSize(
+  span: HTMLSpanElement,
+  text: string,
+  sourceSize: number,
+  boxWidth: number,
+  boxHeight: number,
+) {
   const context = document.createElement("canvas").getContext("2d");
   if (!context) return sourceSize;
 
@@ -46,17 +49,19 @@ function fitTranslationFontSize(span: HTMLSpanElement, text: string) {
   context.font = `${computed.fontWeight} ${sourceSize}px Vazirmatn, sans-serif`;
   context.direction = /[\u0590-\u08ff]/u.test(text) ? "rtl" : "ltr";
   const measuredWidth = Math.max(context.measureText(text).width, 1);
-  return Math.max(4, sourceSize * Math.min(1, availableWidth / measuredWidth, availableHeight / sourceSize));
+  const widthFit = boxWidth / measuredWidth;
+  const heightFit = boxHeight / Math.max(sourceSize * 1.15, 1);
+  return Math.max(4, sourceSize * Math.min(1, widthFit, heightFit));
 }
 
-function shrinkTranslationToBox(element: HTMLSpanElement) {
+function shrinkTranslationToBox(span: HTMLSpanElement, maximumFontSize: number) {
+  span.style.fontSize = `${maximumFontSize}px`;
   for (let attempt = 0; attempt < 10; attempt += 1) {
-    const widthRatio = element.clientWidth / Math.max(element.scrollWidth, 1);
-    const heightRatio = element.clientHeight / Math.max(element.scrollHeight, 1);
+    const widthRatio = span.clientWidth / Math.max(span.scrollWidth, 1);
+    const heightRatio = span.clientHeight / Math.max(span.scrollHeight, 1);
     if (widthRatio >= 1 && heightRatio >= 1) return;
-    const currentSize = Number.parseFloat(getComputedStyle(element).fontSize) || 4;
-    const fitRatio = Math.min(widthRatio, heightRatio);
-    element.style.fontSize = `${Math.max(4, currentSize * fitRatio * 0.96)}px`;
+    const currentSize = Number.parseFloat(getComputedStyle(span).fontSize) || 4;
+    span.style.fontSize = `${Math.max(4, currentSize * Math.min(widthRatio, heightRatio) * 0.96)}px`;
   }
 }
 
@@ -398,7 +403,18 @@ export function PdfViewer({
     const context = canvas?.getContext("2d");
     const canvasScaleX = canvas && pageSize.width > 0 ? canvas.width / pageSize.width : 1;
     const canvasScaleY = canvas && pageSize.height > 0 ? canvas.height / pageSize.height : 1;
-    const inserted: Array<{ span: HTMLSpanElement; child: HTMLSpanElement; ariaLabel: string | null }> = [];
+    const modified: Array<{
+      span: HTMLSpanElement;
+      text: string;
+      style: string | null;
+      className: string | null;
+      dir: string | null;
+      ariaLabel: string | null;
+      translation: string;
+      baseFontSize: number;
+      boxWidth: number;
+      boxHeight: number;
+    }> = [];
 
     const sampleColors = (rect: OverlayRect) => {
       const page = pageRef.current;
@@ -467,33 +483,72 @@ export function PdfViewer({
       if (!span) continue;
 
       used.add(span);
-      const child = document.createElement("span");
-      child.className = "translated-inline";
-      child.dir = "auto";
-      child.textContent = block.translation;
-      child.style.fontSize = `${fitTranslationFontSize(span, block.translation)}px`;
+      const bounds = span.getBoundingClientRect();
+      const originalStyle = getComputedStyle(span);
+      const transform = originalStyle.transform === "none" ? null : new DOMMatrixReadOnly(originalStyle.transform);
+      const transformScaleX = transform ? Math.hypot(transform.a, transform.b) || 1 : 1;
+      const transformScaleY = transform ? Math.hypot(transform.c, transform.d) || 1 : 1;
+      const boxWidth = Math.max(Number.parseFloat(span.style.width) || bounds.width / (scale * transformScaleX), 1);
+      const boxHeight = Math.max(Number.parseFloat(span.style.height) || bounds.height / (scale * transformScaleY), 1);
+      const baseFontSize = Number.parseFloat(originalStyle.fontSize) || block.fontSize;
       const colors = sampleColors(block.rect);
-      child.style.backgroundColor = colors.background;
-      child.style.color = colors.foreground;
-      inserted.push({ span, child, ariaLabel: span.getAttribute("aria-label") });
+
+      modified.push({
+        span,
+        text: span.textContent ?? "",
+        style: span.getAttribute("style"),
+        className: span.getAttribute("class"),
+        dir: span.getAttribute("dir"),
+        ariaLabel: span.getAttribute("aria-label"),
+        translation: block.translation,
+        baseFontSize,
+        boxWidth,
+        boxHeight,
+      });
+      span.classList.add("translated-inline");
+      span.setAttribute("dir", "auto");
       span.setAttribute("aria-label", block.translation);
-      span.appendChild(child);
-      shrinkTranslationToBox(child);
+      span.style.boxSizing = "border-box";
+      span.style.width = `${boxWidth}px`;
+      span.style.height = `${boxHeight}px`;
+      span.style.overflow = "hidden";
+      span.style.whiteSpace = "pre";
+      span.style.fontFamily = "Vazirmatn, sans-serif";
+      span.style.backgroundColor = colors.background;
+      span.style.color = colors.foreground;
+      span.textContent = block.translation;
+      const fittedSize = fitTranslationFontSize(span, block.translation, baseFontSize, boxWidth, boxHeight);
+      shrinkTranslationToBox(span, fittedSize);
     }
 
     let active = true;
-    void document.fonts.load('12px Vazirmatn').then(() => {
+    const refitTranslatedSpans = () => {
       if (!active) return;
-      for (const item of inserted) {
-        item.child.style.fontSize = `${fitTranslationFontSize(item.span, item.child.textContent ?? "")}px`;
-        shrinkTranslationToBox(item.child);
+      for (const item of modified) {
+        const fittedSize = fitTranslationFontSize(
+          item.span,
+          item.translation,
+          item.baseFontSize,
+          item.boxWidth,
+          item.boxHeight,
+        );
+        shrinkTranslationToBox(item.span, fittedSize);
       }
+    };
+    void document.fonts.load("12px Vazirmatn").then(() => {
+      requestAnimationFrame(refitTranslatedSpans);
     }).catch(() => undefined);
 
     return () => {
       active = false;
-      for (const item of inserted) {
-        item.child.remove();
+      for (const item of modified) {
+        item.span.textContent = item.text;
+        if (item.style === null) item.span.removeAttribute("style");
+        else item.span.setAttribute("style", item.style);
+        if (item.className === null) item.span.removeAttribute("class");
+        else item.span.setAttribute("class", item.className);
+        if (item.dir === null) item.span.removeAttribute("dir");
+        else item.span.setAttribute("dir", item.dir);
         if (item.ariaLabel === null) item.span.removeAttribute("aria-label");
         else item.span.setAttribute("aria-label", item.ariaLabel);
       }
