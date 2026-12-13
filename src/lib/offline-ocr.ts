@@ -1,6 +1,10 @@
 import initWasm, { LiteParse, OcriaNano } from "@llamaindex/liteparse-wasm";
 import wasmUrl from "@llamaindex/liteparse-wasm/liteparse_wasm_bg.wasm?url";
 
+// Tune the OCR overlay here: a font-size multiplier and a page-coordinate pixel offset.
+export const OCR_FONT_SIZE_RATIO = 0.88;
+export const OCR_TOP_OFFSET_PX = 0;
+
 let modelPromise: Promise<OcriaNano> | null = null;
 let wasmPromise: Promise<unknown> | null = null;
 
@@ -64,12 +68,11 @@ export async function recognizePageImage(dataUrl: string, pageWidth: number, pag
     const scaleY = pageHeight / Math.max(parsedPage.height, 1);
     const lines = parsedPage.textItems.map((item) => {
       const detectedFontSize = (item.fontSize ?? item.height ?? 12) * scaleY;
-      // OCRia's body-size estimates track line boxes more than glyph height.
-      const fontCorrection = detectedFontSize >= 14 && detectedFontSize < 20 ? 0.78 : 0.9;
+      const fontCorrection = OCR_FONT_SIZE_RATIO;
       return {
         text: item.text.replace(/\s+/g, " ").trim(),
         left: item.x * scaleX,
-        top: item.y * scaleY,
+        top: item.y * scaleY + OCR_TOP_OFFSET_PX,
         width: item.width * scaleX,
         height: item.height * scaleY,
         fontSize: Math.max(detectedFontSize * fontCorrection, 5),
