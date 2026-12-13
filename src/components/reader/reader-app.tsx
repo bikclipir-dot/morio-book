@@ -38,7 +38,7 @@ import {
 import {
   useSettings,
 } from "@/lib/store";
-import { translateText } from "@/lib/translate";
+import { translateBatchText, translateText } from "@/lib/translate";
 import { recognizePageImage } from "@/lib/offline-ocr";
 import { isDesktopApp } from "@/lib/desktop-translation";
 import { cn } from "@/lib/utils";
@@ -367,20 +367,40 @@ function ReaderShell() {
     setPageTranslating(true);
     setError(null);
     try {
-      const blocks = pageBlocks;
+      const blocks = pageBlocks.filter((block) => block.text.trim());
       if (!blocks.length) throw new Error("No text was detected on this page.");
-      const paragraphTranslations: string[] = [];
-      const results = await Promise.all(blocks.map(async (block, index) => {
-        const res = await translateWithSelectedEngine({
-          text: block.text,
+      let paragraphTranslations: string[];
+      if (translationEngine === "offline" && isDesktopApp()) {
+        const offlineResults = await Promise.all(blocks.map((block) =>
+          translateWithSelectedEngine({ text: block.text, sourceLang, targetLang }),
+        ));
+        const failed = offlineResults.find((result) => !result.ok);
+        if (failed && !failed.ok) throw new Error(failed.error);
+        paragraphTranslations = offlineResults.map((result) => {
+          if (!result.ok) throw new Error(result.error);
+          return result.text.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim();
+        });
+      } else {
+        const batch = await translateBatchText({
           sourceLang,
           targetLang,
+          blocks: blocks.map((block, index) => ({
+            id: `paragraph-${index}`,
+            category: "paragraph" as const,
+            text: block.text,
+          })),
         });
-        if (!res.ok) throw new Error(res.error);
-        const paragraphTranslation = res.text.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim();
-        paragraphTranslations[index] = paragraphTranslation;
+        if (!batch.ok) throw new Error(batch.error);
+        const translatedById = new Map(batch.blocks.map((block) => [block.id, block.text]));
+        paragraphTranslations = blocks.map((_block, index) => {
+          const translation = translatedById.get(`paragraph-${index}`);
+          if (!translation) throw new Error("پاسخ یکی از بخش‌های ترجمه دریافت نشد.");
+          return translation.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim();
+        });
+      }
+      const results = blocks.flatMap((block, index) => {
         const lines = block.parts ?? [{ text: block.text, rect: block.rect, fontSize: block.fontSize }];
-        return distributeTranslationAcrossLines(paragraphTranslation, lines).map((line) => ({
+        return distributeTranslationAcrossLines(paragraphTranslations[index], lines).map((line) => ({
           ...block,
           text: line.text,
           rect: line.rect,
@@ -388,7 +408,7 @@ function ReaderShell() {
           translation: line.translation,
           parts: undefined,
         }));
-      })).then((items) => items.flat());
+      });
       const fullPageTranslation = paragraphTranslations.join("\n\n");
       const fullPageSource = blocks.map((block) => block.text).join("\n\n");
       setTranslatedBlocks(results);
@@ -402,7 +422,7 @@ function ReaderShell() {
     } finally {
       setPageTranslating(false);
     }
-  }, [addHistory, pageBlocks, pageTranslating, sourceLang, targetLang, translatedBlocks, translateWithSelectedEngine]);
+  }, [addHistory, pageBlocks, pageTranslating, sourceLang, targetLang, translatedBlocks, translationEngine, translateWithSelectedEngine]);
 
   const runPageOcr = useCallback(async () => {
     const requestedPage = page;
