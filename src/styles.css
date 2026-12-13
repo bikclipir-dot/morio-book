@@ -391,12 +391,7 @@
 }
 
 .pdf-page .translated-inline {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
   box-sizing: border-box;
-  width: 100%;
-  height: 100%;
   overflow: hidden;
   color: var(--fg);
   background: var(--paper);
