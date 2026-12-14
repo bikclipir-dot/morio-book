@@ -51,35 +51,6 @@ import {
   type TextBlock,
 } from "./pdf-viewer";
 
-function distributeTranslationAcrossLines<T extends { text: string }>(
-  translation: string,
-  lines: T[],
-) {
-  if (!lines.length) return [];
-
-  const words = translation.trim().split(/\s+/).filter(Boolean);
-  const weights = lines.map((line) => Math.max(line.text.trim().length, 1));
-  const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
-  const idealCounts = weights.map((weight) => (weight / totalWeight) * words.length);
-  const counts = idealCounts.map(Math.floor);
-  const remainingWords = words.length - counts.reduce((sum, count) => sum + count, 0);
-
-  const remainderOrder = idealCounts
-    .map((ideal, index) => ({ index, fraction: ideal - counts[index], weight: weights[index] }))
-    .sort((left, right) => right.fraction - left.fraction || right.weight - left.weight || left.index - right.index);
-
-  for (let index = 0; index < remainingWords; index += 1) {
-    counts[remainderOrder[index % remainderOrder.length].index] += 1;
-  }
-
-  let wordIndex = 0;
-  return lines.map((line, index) => {
-    const lineTranslation = words.slice(wordIndex, wordIndex + counts[index]).join(" ");
-    wordIndex += counts[index];
-    return { ...line, translation: lineTranslation };
-  });
-}
-
 function BookmarkTree({ items, onSelect }: { items: PdfBookmark[]; onSelect: (page: number) => void }) {
   return (
     <ul className="space-y-0.5">
@@ -398,17 +369,11 @@ function ReaderShell() {
           return translation.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim();
         });
       }
-      const results = blocks.flatMap((block, index) => {
-        const lines = block.parts ?? [{ text: block.text, rect: block.rect, fontSize: block.fontSize }];
-        return distributeTranslationAcrossLines(paragraphTranslations[index], lines).map((line) => ({
-          ...block,
-          text: line.text,
-          rect: line.rect,
-          fontSize: line.fontSize ?? block.fontSize,
-          translation: line.translation,
-          parts: undefined,
-        }));
-      });
+      const results = blocks.map((block, index) => ({
+        ...block,
+        translation: paragraphTranslations[index],
+        parts: undefined,
+      }));
       const fullPageTranslation = paragraphTranslations.join("\n\n");
       const fullPageSource = blocks.map((block) => block.text).join("\n\n");
       setTranslatedBlocks(results);
