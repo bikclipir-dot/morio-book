@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type WheelEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type PointerEvent, type WheelEvent } from "react";
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
 import { cn } from "@/lib/utils";
 
@@ -357,6 +357,264 @@ export function PdfViewer({
     };
   }, [docGen, page, viewWidth]);
 
+  useEffect(() => {
+    if (!translatedBlocks?.length) return;
+    const isOcrTranslation = translatedBlocks.some((block) => block.paragraphSignature?.startsWith("ocr-"));
+    const layer = isOcrTranslation ? ocrLayerRef.current : textLayerRef.current;
+    if (!layer) return;
+
+    const normalize = (text: string) => text.replace(/\s+/g, " ").trim().toLocaleLowerCase();
+    const spans = Array.from(layer.querySelectorAll<HTMLSpanElement>("span"))
+      .filter((span) => (span.style.left || span.style.top) && Boolean(span.textContent));
+    const used = new Set<HTMLSpanElement>();
+    const pageBox = pageRef.current?.getBoundingClientRect();
+    const scale = pageBox && pageSize.width > 0 ? pageBox.width / pageSize.width : 1;
+    const canvas = canvasRef.current;
+    const context = canvas?.getContext("2d");
+    const canvasScaleX = canvas && pageSize.width > 0 ? canvas.width / pageSize.width : 1;
+    const canvasScaleY = canvas && pageSize.height > 0 ? canvas.height / pageSize.height : 1;
+    const modified: Array<{
+      span: HTMLSpanElement;
+      text: string;
+      style: string | null;
+      className: string | null;
+      dir: string | null;
+      ariaLabel: string | null;
+      translation: string;
+      baseFontSize: number;
+      boxWidth: number;
+      boxHeight: number;
+    }> = [];
+
+    const sampleColors = (rect: OverlayRect) => {
+      const page = pageRef.current;
+      const fallback = {
+        background: page ? getComputedStyle(page).backgroundColor : "transparent",
+        foreground: pdfDarkMode ? "var(--ink-on-dark)" : "var(--ink)",
+      };
+      if (!canvas || !context) return fallback;
+
+      const x = Math.max(0, Math.min(canvas.width - 1, Math.floor((rect.left - 2) * canvasScaleX)));
+      const y = Math.max(0, Math.min(canvas.height - 1, Math.floor((rect.top + rect.height / 2) * canvasScaleY)));
+      const left = Math.max(0, Math.min(canvas.width - 1, Math.floor(rect.left * canvasScaleX)));
+      const top = Math.max(0, Math.min(canvas.height - 1, Math.floor(rect.top * canvasScaleY)));
+      const width = Math.max(1, Math.min(canvas.width - left, Math.ceil(rect.width * canvasScaleX)));
+      const height = Math.max(1, Math.min(canvas.height - top, Math.ceil(rect.height * canvasScaleY)));
+      try {
+        const backgroundPixel = context.getImageData(x, y, 1, 1).data;
+        const area = context.getImageData(left, top, width, height).data;
+        const toRgb = (red: number, green: number, blue: number) => {
+          const channel = (value: number) => pdfDarkMode ? Math.round(value * 0.1 + (255 - value) * 0.9) : value;
+          return `rgb(${channel(red)} ${channel(green)} ${channel(blue)})`;
+        };
+        const background = [backgroundPixel[0], backgroundPixel[1], backgroundPixel[2]];
+        let foreground = background;
+        let strongestContrast = 0;
+        const stepX = Math.max(1, Math.floor(width / 120));
+        const stepY = Math.max(1, Math.floor(height / 24));
+        for (let sampleY = 0; sampleY < height; sampleY += stepY) {
+          for (let sampleX = 0; sampleX < width; sampleX += stepX) {
+            const offset = (sampleY * width + sampleX) * 4;
+            const pixel = [area[offset], area[offset + 1], area[offset + 2]];
+            const contrast = pixel.reduce((sum, channel, index) => sum + Math.abs(channel - background[index]), 0);
+            if (contrast > strongestContrast) {
+              strongestContrast = contrast;
+              foreground = pixel;
+            }
+          }
+        }
+        return {
+          background: toRgb(background[0], background[1], background[2]),
+          foreground: strongestContrast > 48 ? toRgb(foreground[0], foreground[1], foreground[2]) : fallback.foreground,
+        };
+      } catch {
+        return fallback;
+      }
+    };
+
+    for (const block of translatedBlocks) {
+      if (!block.translation.trim()) continue;
+      const sourceText = normalize(block.text);
+      let span = spans.find((candidate) => !used.has(candidate) && normalize(candidate.textContent ?? "") === sourceText);
+      let matchingSpans: HTMLSpanElement[] = [];
+      if (pageBox) {
+        matchingSpans = spans.filter((candidate) => {
+          if (used.has(candidate)) return false;
+          const bounds = candidate.getBoundingClientRect();
+          const left = (bounds.left - pageBox.left) / scale;
+          const top = (bounds.top - pageBox.top) / scale;
+          const right = left + bounds.width / scale;
+          const bottom = top + bounds.height / scale;
+          const overlapX = Math.min(right, block.rect.left + block.rect.width) - Math.max(left, block.rect.left);
+          const overlapY = Math.min(bottom, block.rect.top + block.rect.height) - Math.max(top, block.rect.top);
+          return overlapX > 0.5 && overlapY > 0.5;
+        });
+      }
+      if (span && !matchingSpans.includes(span)) matchingSpans.unshift(span);
+      if (!matchingSpans.length && pageBox) {
+        let nearestDistance = Number.POSITIVE_INFINITY;
+        for (const candidate of spans) {
+          if (used.has(candidate)) continue;
+          const bounds = candidate.getBoundingClientRect();
+          const left = (bounds.left - pageBox.left) / scale;
+          const top = (bounds.top - pageBox.top) / scale;
+          const distance = Math.abs(left - block.rect.left) + Math.abs(top - block.rect.top) * 1.5;
+          if (distance < nearestDistance) {
+            nearestDistance = distance;
+            span = candidate;
+          }
+        }
+        if (span) matchingSpans = [span];
+      }
+      if (!matchingSpans.length) continue;
+
+      const measureContext = document.createElement("canvas").getContext("2d");
+      const visualLines: Array<{ rect: OverlayRect; spans: HTMLSpanElement[]; centerY: number }> = [];
+      const candidates = matchingSpans.map((candidate) => {
+        const bounds = candidate.getBoundingClientRect();
+        const rect = pageBox
+          ? {
+              left: (bounds.left - pageBox.left) / scale,
+              top: (bounds.top - pageBox.top) / scale,
+              width: bounds.width / scale,
+              height: bounds.height / scale,
+            }
+          : block.rect;
+        return { candidate, rect, centerY: rect.top + rect.height / 2 };
+      }).sort((a, b) => a.centerY - b.centerY || a.rect.left - b.rect.left);
+      for (const item of candidates) {
+        const row = visualLines.find((line) =>
+          Math.abs(line.centerY - item.centerY) <= Math.max(2, Math.min(line.rect.height, item.rect.height) * 0.35),
+        );
+        if (row) {
+          row.spans.push(item.candidate);
+          const right = Math.max(row.rect.left + row.rect.width, item.rect.left + item.rect.width);
+          const bottom = Math.max(row.rect.top + row.rect.height, item.rect.top + item.rect.height);
+          row.rect = {
+            left: Math.min(row.rect.left, item.rect.left),
+            top: Math.min(row.rect.top, item.rect.top),
+            width: right - Math.min(row.rect.left, item.rect.left),
+            height: bottom - Math.min(row.rect.top, item.rect.top),
+          };
+        } else {
+          visualLines.push({ rect: item.rect, spans: [item.candidate], centerY: item.centerY });
+        }
+      }
+      visualLines.sort((a, b) => a.rect.top - b.rect.top);
+      const words = block.translation.trim().split(/\s+/u).filter(Boolean);
+      const totalWordLength = words.reduce((sum, word) => sum + word.length, 0);
+      const totalLineWidth = visualLines.reduce((sum, line) => sum + Math.max(line.rect.width, 1), 0);
+      let wordIndex = 0;
+      const translationLines = visualLines.map((line, lineIndex) => {
+        if (lineIndex === visualLines.length - 1) return words.slice(wordIndex).join(" ");
+        const targetCharacters = totalWordLength * (Math.max(line.rect.width, 1) / totalLineWidth);
+        const lineWords: string[] = [];
+        let lineCharacters = 0;
+        const wordsToReserve = visualLines.length - lineIndex - 1;
+        while (wordIndex < words.length - wordsToReserve && (lineCharacters < targetCharacters || !lineWords.length)) {
+          const word = words[wordIndex++];
+          lineWords.push(word);
+          lineCharacters += word.length;
+        }
+        return lineWords.join(" ");
+      });
+
+      for (const [lineIndex, line] of visualLines.entries()) {
+        const lineWords = (translationLines[lineIndex] ?? "").split(/\s+/u).filter(Boolean);
+        const orderedSpans = line.spans
+          .filter((candidate) => !used.has(candidate))
+          .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+        const totalSpanWidth = orderedSpans.reduce((sum, candidate) => sum + Math.max(candidate.getBoundingClientRect().width / scale, 1), 0);
+        let lineWordIndex = 0;
+        const spanTexts = orderedSpans.map((candidate, spanIndex) => {
+          if (spanIndex === orderedSpans.length - 1) return lineWords.slice(lineWordIndex).join(" ");
+          const candidateWidth = Math.max(candidate.getBoundingClientRect().width / scale, 1);
+          const targetCharacters = lineWords.join("").length * (candidateWidth / totalSpanWidth);
+          const chunk: string[] = [];
+          let chunkCharacters = 0;
+          const wordsToReserve = orderedSpans.length - spanIndex - 1;
+          while (lineWordIndex < lineWords.length - wordsToReserve && (chunkCharacters < targetCharacters || !chunk.length)) {
+            const word = lineWords[lineWordIndex++];
+            chunk.push(word);
+            chunkCharacters += word.length;
+          }
+          return chunk.join(" ");
+        });
+
+        for (const [spanIndex, candidate] of orderedSpans.entries()) {
+          used.add(candidate);
+          const lineText = spanTexts[spanIndex];
+          const bounds = candidate.getBoundingClientRect();
+          const availableWidth = Math.max(bounds.width / scale, 1);
+          const computed = getComputedStyle(candidate);
+          const lineFontSize = Number.parseFloat(computed.fontSize) || block.fontSize;
+          let fittedFontSize = lineFontSize;
+          if (measureContext && lineText) {
+            measureContext.font = `${lineFontSize}px Vazirmatn, sans-serif`;
+            const measuredWidth = measureContext.measureText(lineText).width;
+            if (measuredWidth > availableWidth && measuredWidth > 0) {
+              fittedFontSize = Math.max(1, lineFontSize * (availableWidth / measuredWidth));
+            }
+          }
+          const colors = sampleColors({
+            left: (bounds.left - (pageBox?.left ?? 0)) / scale,
+            top: (bounds.top - (pageBox?.top ?? 0)) / scale,
+            width: availableWidth,
+            height: bounds.height / scale,
+          });
+          const text = candidate.textContent ?? "";
+          modified.push({
+            span: candidate,
+            text,
+            style: candidate.getAttribute("style"),
+            className: candidate.getAttribute("class"),
+            dir: candidate.getAttribute("dir"),
+            ariaLabel: candidate.getAttribute("aria-label"),
+            translation: lineText,
+            baseFontSize: lineFontSize,
+            boxWidth: availableWidth,
+            boxHeight: bounds.height / scale,
+          });
+          candidate.classList.add("translated-inline");
+          candidate.setAttribute("dir", "auto");
+          candidate.setAttribute("aria-label", lineText || " ");
+          const scaleX = Number.parseFloat(computed.getPropertyValue("--scale-x")) || 1;
+          candidate.style.boxSizing = "border-box";
+          candidate.style.display = "block";
+          candidate.style.width = `${Math.max(bounds.width / scale / scaleX, 1)}px`;
+          candidate.style.height = `${Math.max(bounds.height / scale, 1)}px`;
+          candidate.style.fontSize = `${fittedFontSize}px`;
+          candidate.style.fontFamily = "Vazirmatn, sans-serif";
+          candidate.style.fontWeight = "400";
+          candidate.style.fontStyle = "normal";
+          candidate.style.color = colors.foreground;
+          candidate.style.backgroundColor = colors.background;
+          candidate.style.whiteSpace = "nowrap";
+          candidate.style.textAlign = "left";
+          candidate.style.overflow = "hidden";
+          candidate.style.overflowWrap = "normal";
+          candidate.style.lineHeight = "1.1";
+          candidate.style.zIndex = "2";
+          candidate.textContent = lineText;
+        }
+      }
+    }
+
+    return () => {
+      for (const item of modified) {
+        item.span.textContent = item.text;
+        if (item.style === null) item.span.removeAttribute("style");
+        else item.span.setAttribute("style", item.style);
+        if (item.className === null) item.span.removeAttribute("class");
+        else item.span.setAttribute("class", item.className);
+        if (item.dir === null) item.span.removeAttribute("dir");
+        else item.span.setAttribute("dir", item.dir);
+        if (item.ariaLabel === null) item.span.removeAttribute("aria-label");
+        else item.span.setAttribute("aria-label", item.ariaLabel);
+      }
+    };
+  }, [pageSize.height, pageSize.width, pdfDarkMode, status, translatedBlocks]);
+
   const selectionPointRef = useRef({ x: 0, y: 0 });
   const selectionFrameRef = useRef<number | null>(null);
 
@@ -385,8 +643,17 @@ export function PdfViewer({
       onSelectionRef.current(null);
       return;
     }
-    const text = sel.toString().replace(/\s+/g, " ").trim();
-    if (!text) {
+  const selectedText = sel.toString().replace(/\s+/g, " ").trim();
+  const anchorElement = anchor instanceof Element ? anchor : anchor.parentElement;
+  const translatedBlock = anchorElement?.closest<HTMLElement>(".translated-inline");
+  const translatedText = translatedBlock?.getAttribute("aria-label")?.trim();
+  const selectionMatchesTranslation = Boolean(
+    translatedBlock &&
+      selectedText.replace(/\s/gu, "") ===
+        (translatedBlock.textContent ?? "").replace(/\s/gu, ""),
+  );
+  const text = selectionMatchesTranslation && translatedText ? translatedText : selectedText;
+  if (!text) {
       onSelectionRef.current(null);
       return;
     }
@@ -440,21 +707,6 @@ export function PdfViewer({
 
   const pinchRef = useRef<{ distance: number; zoom: number } | null>(null);
   const pointersRef = useRef(new Map<number, { x: number; y: number }>());
-  const fittedTranslationSizes = useMemo(() => {
-    if (!translatedBlocks?.length || typeof document === "undefined") return [];
-    const context = document.createElement("canvas").getContext("2d");
-    if (!context) return translatedBlocks.map((block) => block.fontSize);
-
-    return translatedBlocks.map((block) => {
-      const fontSize = Math.max(block.fontSize, 4);
-      const width = Math.max(block.rect.width, 24);
-      context.font = `${block.fontWeight} ${fontSize}px Vazirmatn, sans-serif`;
-      context.direction = /[\u0590-\u08ff]/u.test(block.translation) ? "rtl" : "ltr";
-      const availableTextWidth = Math.max(width - fontSize * 0.56, 1);
-      const measuredTextWidth = context.measureText(block.translation).width;
-      return Math.max(4, Math.min(fontSize, fontSize * availableTextWidth / Math.max(measuredTextWidth, 1)));
-    });
-  }, [translatedBlocks]);
 
   function handleWheel(event: WheelEvent<HTMLDivElement>) {
     if (!event.ctrlKey) return;
@@ -525,13 +777,12 @@ export function PdfViewer({
             }}
           >
           <canvas ref={canvasRef} className={cn("pdf-canvas block h-full w-full", pdfDarkMode && "pdf-canvas-dark")} />
-          <div ref={textLayerRef} className={cn("textLayer", translatedBlocks?.length && "translated-source-hidden")} />
+          <div ref={textLayerRef} className="textLayer" />
           {ocrBlocks.length ? (
             <div
               ref={ocrLayerRef}
-              aria-hidden="true"
+              aria-hidden={!translatedBlocks?.length}
               className="absolute inset-0 z-[2]"
-              style={{ visibility: translatedBlocks?.length ? "hidden" : "visible" }}
             >
               {ocrBlocks.flatMap((block, blockIndex) =>
                 (block.parts?.length ? block.parts : [{ text: block.text, rect: block.rect, fontSize: block.fontSize }]).map((line, lineIndex) => (
@@ -556,31 +807,7 @@ export function PdfViewer({
               )}
             </div>
           ) : null}
-  {translatedBlocks?.map((block, index) => {
-  if (!block.translation.trim()) return null;
-  const blockWidth = Math.max(block.rect.width, 24);
-  const fontSize = fittedTranslationSizes[index] ?? block.fontSize;
-  return (
-  <div
-  key={`${index}-${block.text.slice(0, 12)}`}
-  className="translated-block"
-              dir="auto"
-              aria-label="Translated paragraph"
-              style={{
-                left: block.rect.left,
-                top: block.rect.top - fontSize * 0.12,
-                width: blockWidth,
-                minHeight: fontSize * 1.35,
-  fontSize,
-                fontFamily: "Vazirmatn",
-                fontWeight: block.fontWeight,
-                fontStyle: block.fontStyle,
-              }}
-  >
-  {block.translation}
-  </div>
-  );
-  })}
+
 {status === "loading" ? (
   <div className="absolute inset-0 z-10 flex items-center justify-center bg-paper/80 text-sm text-muted">
   Opening page…
