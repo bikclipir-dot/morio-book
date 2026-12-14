@@ -3,19 +3,7 @@ import { persist } from "zustand/middleware";
 
 export type TranslateMode = "split" | "replace" | "float";
 export type ThemeMode = "system" | "light" | "dark";
-export type TranslationProviderId = "medical" | "google" | "mymemory" | "lingva";
-
-export type TranslationProviderSetting = {
-  id: TranslationProviderId;
-  enabled: boolean;
-};
-
-export const DEFAULT_TRANSLATION_PROVIDERS: TranslationProviderSetting[] = [
-  { id: "medical", enabled: true },
-  { id: "google", enabled: true },
-  { id: "mymemory", enabled: true },
-  { id: "lingva", enabled: true },
-];
+export type TranslationEngine = "online" | "offline";
 
 export type HistoryItem = {
   id: string;
@@ -32,6 +20,7 @@ type SettingsState = {
   targetLang: string;
   mode: TranslateMode;
   autoTranslate: boolean;
+  autoOcr: boolean;
   pdfDarkMode: boolean;
   bookmarksOpen: boolean;
   page: number;
@@ -39,19 +28,19 @@ type SettingsState = {
   pdfSource: "empty" | "upload";
   uploadName: string;
   history: HistoryItem[];
-  translationProviders: TranslationProviderSetting[];
+  translationEngine: TranslationEngine;
   setTheme: (theme: ThemeMode) => void;
   setSourceLang: (code: string) => void;
   setTargetLang: (code: string) => void;
   setMode: (mode: TranslateMode) => void;
   setAutoTranslate: (value: boolean) => void;
+  setAutoOcr: (value: boolean) => void;
   setPdfDarkMode: (value: boolean) => void;
   setBookmarksOpen: (value: boolean) => void;
   setPage: (page: number) => void;
   setZoom: (zoom: number) => void;
   setPdfSource: (source: "empty" | "upload", name?: string) => void;
-  setTranslationProviderEnabled: (id: TranslationProviderId, enabled: boolean) => void;
-  moveTranslationProvider: (id: TranslationProviderId, direction: "up" | "down") => void;
+  setTranslationEngine: (engine: TranslationEngine) => void;
   addHistory: (item: Omit<HistoryItem, "id" | "ts">) => void;
   clearHistory: () => void;
 };
@@ -66,6 +55,7 @@ export const useSettings = create<SettingsState>()(
       targetLang: "fa",
       mode: "split",
       autoTranslate: false,
+      autoOcr: false,
       pdfDarkMode: false,
       bookmarksOpen: true,
       page: 1,
@@ -73,12 +63,13 @@ export const useSettings = create<SettingsState>()(
       pdfSource: "empty",
       uploadName: "",
       history: [],
-      translationProviders: DEFAULT_TRANSLATION_PROVIDERS,
+      translationEngine: "online",
       setTheme: (theme) => set({ theme }),
       setSourceLang: (sourceLang) => set({ sourceLang }),
       setTargetLang: (targetLang) => set({ targetLang }),
       setMode: (mode) => set({ mode }),
       setAutoTranslate: (autoTranslate) => set({ autoTranslate }),
+      setAutoOcr: (autoOcr) => set({ autoOcr }),
       setPdfDarkMode: (pdfDarkMode) => set({ pdfDarkMode }),
       setBookmarksOpen: (bookmarksOpen) => set({ bookmarksOpen }),
       setPage: (page) => set({ page: Math.max(1, page) }),
@@ -89,21 +80,7 @@ export const useSettings = create<SettingsState>()(
           uploadName: pdfSource === "upload" ? (name ?? "") : "",
           page: 1,
         }),
-      setTranslationProviderEnabled: (id, enabled) =>
-        set((state) => ({
-          translationProviders: state.translationProviders.map((provider) =>
-            provider.id === id ? { ...provider, enabled } : provider,
-          ),
-        })),
-      moveTranslationProvider: (id, direction) =>
-        set((state) => {
-          const index = state.translationProviders.findIndex((provider) => provider.id === id);
-          const nextIndex = direction === "up" ? index - 1 : index + 1;
-          if (index < 0 || nextIndex < 0 || nextIndex >= state.translationProviders.length) return state;
-          const translationProviders = [...state.translationProviders];
-          [translationProviders[index], translationProviders[nextIndex]] = [translationProviders[nextIndex], translationProviders[index]];
-          return { translationProviders };
-        }),
+      setTranslationEngine: (translationEngine) => set({ translationEngine }),
       addHistory: (item) =>
         set((state) => ({
           history: [
@@ -119,12 +96,19 @@ export const useSettings = create<SettingsState>()(
     }),
     {
       name: "tarjomaan-settings",
+      version: 1,
+      migrate: (persistedState) => ({
+        ...(persistedState as Partial<SettingsState>),
+        autoTranslate: false,
+        autoOcr: false,
+      } as SettingsState),
       merge: (persistedState, currentState) => {
         const state = persistedState as Partial<SettingsState>;
         return {
           ...currentState,
           ...state,
           sourceLang: state.sourceLang === "auto" || !state.sourceLang ? "en" : state.sourceLang,
+          translationEngine: state.translationEngine === "offline" ? "offline" : "online",
           pdfSource: state.pdfSource === "upload" ? "upload" : "empty",
         };
       },
@@ -134,6 +118,7 @@ export const useSettings = create<SettingsState>()(
         targetLang: state.targetLang,
         mode: state.mode,
         autoTranslate: state.autoTranslate,
+        autoOcr: state.autoOcr,
         pdfDarkMode: state.pdfDarkMode,
         bookmarksOpen: state.bookmarksOpen,
         page: state.page,
@@ -141,7 +126,7 @@ export const useSettings = create<SettingsState>()(
         pdfSource: state.pdfSource,
         uploadName: state.uploadName,
         history: state.history.slice(0, 12),
-        translationProviders: state.translationProviders,
+        translationEngine: state.translationEngine,
       }),
     },
   ),

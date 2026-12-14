@@ -74,13 +74,9 @@ function devTranslateApiPlugin(): Plugin {
         try {
           const chunks: Buffer[] = [];
           for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-          const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
-            text?: unknown;
-            sourceLang?: unknown;
-            targetLang?: unknown;
-          };
+          const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
           const { translateRequest } = (await server.ssrLoadModule("/server/api/translate.post.ts")) as {
-            translateRequest: (body: { text?: unknown; sourceLang?: unknown; targetLang?: unknown }) => Promise<{ text: string; detected?: string }>;
+            translateRequest: (body: unknown) => Promise<{ blocks: Array<{ id: string; category: "paragraph" | "selection"; text: string }>; detected?: string }>;
           };
           const result = await translateRequest(body);
           res.statusCode = 200;
