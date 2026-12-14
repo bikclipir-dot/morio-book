@@ -40,6 +40,7 @@ import {
 } from "@/lib/store";
 import { translateBatchText, translateText } from "@/lib/translate";
 import { segmentPdfPage } from "@/lib/offline-ocr";
+import { recognizePageImage } from "@/lib/offline-ocr";
 import { isDesktopApp } from "@/lib/desktop-translation";
 import { cn } from "@/lib/utils";
 import { SpeechPlayer } from "./speech-player";
@@ -425,6 +426,7 @@ function ReaderShell() {
     }
   }, [addHistory, pageBlocks, pageTranslating, sourceLang, targetLang, translatedBlocks, translationEngine, translateWithSelectedEngine]);
 
+
   const runPageOcr = useCallback(async () => {
     const requestedPage = page;
     if (!pageImage || pageImagePage !== requestedPage || !pageImageSize.width || !pageImageSize.height || ocrRunning) return;
@@ -432,26 +434,38 @@ function ReaderShell() {
     setOcrRunning(true);
     setError(null);
     try {
-      if (!pdfData) throw new Error("The PDF file is not ready for layout analysis.");
-      const regions = await segmentPdfPage(pdfData, requestedPage, pageImageSize.width, pageImageSize.height);
+      const result = await recognizePageImage(pageImage, pageImageSize.width, pageImageSize.height);
       if (activePageRef.current !== requestedPage) return;
-      if (!regions.length) throw new Error("No text layout regions were detected on this page.");
-      const sourceBlocks = pageBlocksPage === requestedPage ? pageBlocks : [];
-      if (!sourceBlocks.length) throw new Error("This page has no selectable PDF text to group.");
-      const groupedBlocks = groupTextBlocksByLayout(sourceBlocks, regions, requestedPage);
-      setPageBlocks(groupedBlocks);
+      if (!result.items.length) throw new Error("No readable text was found on this page.");
+      const blocks: TextBlock[] = result.items.map((item, index) => {
+        const rect = { left: item.left, top: item.top, width: item.width, height: item.height };
+        return {
+          text: item.text,
+        rect,
+        parts: item.parts,
+        paragraphSignature: `ocr-${requestedPage}-${index}`,
+          fontSize: item.fontSize,
+          fontFamily: "sans-serif",
+          fontWeight: "400",
+          fontStyle: "normal",
+          color: "currentColor",
+        };
+      });
+      setPageText(result.text);
+      setPageTextItems(result.items.map((item) => item.text));
+      setPageBlocks(blocks);
       setPageBlocksPage(requestedPage);
       setTranslatedBlocks(null);
       setTranslatedPageText(null);
       setCurrent(null);
     } catch (ocrError) {
       if (activePageRef.current === requestedPage) {
-        setError(ocrError instanceof Error ? ocrError.message : "Paragraph layout detection could not complete.");
+        setError(ocrError instanceof Error ? ocrError.message : "Offline OCR could not read this page.");
       }
     } finally {
       setOcrRunning(false);
     }
-  }, [ocrRunning, page, pageBlocks, pageBlocksPage, pdfData, pageImage, pageImagePage, pageImageSize.height, pageImageSize.width]);
+  }, [ocrRunning, page, pageImage, pageImagePage, pageImageSize.height, pageImageSize.width]);
 
   useEffect(() => {
     autoOcrPageRef.current = null;
