@@ -555,29 +555,40 @@ export function PdfViewer({
           {ocrBlocks.length ? (
             <div
               ref={ocrLayerRef}
-              aria-hidden={!translatedBlocks?.length}
+              aria-hidden={Boolean(translatedBlocks?.length)}
               className="absolute inset-0 z-[2]"
             >
               {ocrBlocks.flatMap((block, blockIndex) =>
-                (block.parts?.length ? block.parts : [{ text: block.text, rect: block.rect, fontSize: block.fontSize }]).map((line, lineIndex) => (
-                  <span
-                    key={`${block.paragraphSignature ?? blockIndex}-${lineIndex}`}
-                    dir="auto"
-                    className="absolute select-text text-transparent"
-                    style={{
-                      left: line.rect.left,
-                      top: line.rect.top,
-                      width: Math.max(line.rect.width, 1),
-                      height: Math.max(line.rect.height, 1),
-                      fontSize: line.fontSize ?? block.fontSize,
-                      lineHeight: 1.15,
-                      whiteSpace: "pre",
-                      cursor: "text",
-                    }}
-                  >
-                    {line.text}{" "}
-                  </span>
-                )),
+                (block.parts?.length ? block.parts : [{ text: block.text, rect: block.rect, fontSize: block.fontSize }]).map((line, lineIndex) => {
+                  const lineText = line.text.trim();
+                  const lineWidth = Math.max(line.rect.width, 1);
+                  const lineHeight = Math.max(line.rect.height, 1);
+                  const estimatedTextWidth = lineText.length * 0.56 + 0.56;
+                  const fittedFontSize = Math.max(
+                    4,
+                    Math.min(lineWidth / estimatedTextWidth, lineHeight / 1.6),
+                  );
+                  return (
+                    <span
+                      key={`${block.paragraphSignature ?? blockIndex}-${lineIndex}`}
+                      dir="auto"
+                      className={cn("translated-block ocr-text-block", translatedBlocks?.length && "ocr-text-transparent")}
+                      aria-label={lineText}
+                      style={{
+                        left: line.rect.left,
+                        top: line.rect.top,
+                        width: lineWidth,
+                        height: lineHeight,
+                        fontSize: fittedFontSize,
+                        lineHeight: 1.2,
+                        whiteSpace: "pre",
+                        cursor: "text",
+                      }}
+                    >
+                      {lineText}
+                    </span>
+                  );
+                }),
               )}
             </div>
           ) : null}

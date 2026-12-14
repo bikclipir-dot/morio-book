@@ -412,6 +412,17 @@
   user-select: text;
 }
 
+.ocr-text-block {
+  z-index: 2;
+}
+
+.ocr-text-transparent {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: transparent;
+}
+
 .textLayer.translated-source-hidden {
   visibility: hidden;
 }
