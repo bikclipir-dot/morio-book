@@ -1,4 +1,9 @@
 node_modules/
+electron/offline-translate/.venv/
+electron/offline-translate/build/
+electron/offline-translate/dist/
+electron/offline-translate/*.spec
+electron/offline-translate/__pycache__/
 .project_id
 .github_repo
 .env
