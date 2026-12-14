@@ -466,7 +466,22 @@ export function PdfViewer({
       if (!block.translation.trim()) continue;
       const sourceText = normalize(block.text);
       let span = spans.find((candidate) => !used.has(candidate) && normalize(candidate.textContent ?? "") === sourceText);
-      if (!span && pageBox) {
+      let matchingSpans: HTMLSpanElement[] = [];
+      if (pageBox) {
+        matchingSpans = spans.filter((candidate) => {
+          if (used.has(candidate)) return false;
+          const bounds = candidate.getBoundingClientRect();
+          const left = (bounds.left - pageBox.left) / scale;
+          const top = (bounds.top - pageBox.top) / scale;
+          const right = left + bounds.width / scale;
+          const bottom = top + bounds.height / scale;
+          const overlapX = Math.min(right, block.rect.left + block.rect.width) - Math.max(left, block.rect.left);
+          const overlapY = Math.min(bottom, block.rect.top + block.rect.height) - Math.max(top, block.rect.top);
+          return overlapX > 0.5 && overlapY > 0.5;
+        });
+      }
+      if (span && !matchingSpans.includes(span)) matchingSpans.unshift(span);
+      if (!matchingSpans.length && pageBox) {
         let nearestDistance = Number.POSITIVE_INFINITY;
         for (const candidate of spans) {
           if (used.has(candidate)) continue;
@@ -479,52 +494,62 @@ export function PdfViewer({
             span = candidate;
           }
         }
+        if (span) matchingSpans = [span];
       }
-      if (!span) continue;
+      if (!matchingSpans.length) continue;
 
-      used.add(span);
-      const bounds = span.getBoundingClientRect();
-      const originalStyle = getComputedStyle(span);
-      const transform = originalStyle.transform === "none" ? null : new DOMMatrixReadOnly(originalStyle.transform);
-      const transformScaleX = transform ? Math.hypot(transform.a, transform.b) || 1 : 1;
-      const transformScaleY = transform ? Math.hypot(transform.c, transform.d) || 1 : 1;
-      const boxWidth = Math.max(Number.parseFloat(span.style.width) || bounds.width / (scale * transformScaleX), 1);
-      const boxHeight = Math.max(Number.parseFloat(span.style.height) || bounds.height / (scale * transformScaleY), 1);
-      const baseFontSize = Number.parseFloat(originalStyle.fontSize) || block.fontSize;
+      const primarySpan = span && matchingSpans.includes(span) ? span : matchingSpans[0];
       const colors = sampleColors(block.rect);
-
-      modified.push({
-        span,
-        text: span.textContent ?? "",
-        style: span.getAttribute("style"),
-        className: span.getAttribute("class"),
-        dir: span.getAttribute("dir"),
-        ariaLabel: span.getAttribute("aria-label"),
-        translation: block.translation,
-        baseFontSize,
-        boxWidth,
-        boxHeight,
-      });
-      span.classList.add("translated-inline");
-      span.setAttribute("dir", "auto");
-      span.setAttribute("aria-label", block.translation);
-      span.style.boxSizing = "border-box";
-      span.style.width = `${boxWidth}px`;
-      span.style.height = `${boxHeight}px`;
-      span.style.overflow = "hidden";
-      span.style.whiteSpace = "pre";
-      span.style.fontFamily = "Vazirmatn, sans-serif";
-      span.style.backgroundColor = colors.background;
-      span.style.color = colors.foreground;
-      span.textContent = block.translation;
-      const fittedSize = fitTranslationFontSize(span, block.translation, baseFontSize, boxWidth, boxHeight);
-      shrinkTranslationToBox(span, fittedSize);
+      for (const candidate of matchingSpans) {
+        used.add(candidate);
+        const originalStyle = getComputedStyle(candidate);
+        const baseFontSize = Number.parseFloat(originalStyle.fontSize) || block.fontSize;
+        const isPrimary = candidate === primarySpan;
+        const text = candidate.textContent ?? "";
+        const boxWidth = Math.max(block.rect.width, 1);
+        const boxHeight = Math.max(block.rect.height, 1);
+        modified.push({
+          span: candidate,
+          text,
+          style: candidate.getAttribute("style"),
+          className: candidate.getAttribute("class"),
+          dir: candidate.getAttribute("dir"),
+          ariaLabel: candidate.getAttribute("aria-label"),
+          translation: isPrimary ? block.translation : "",
+          baseFontSize,
+          boxWidth,
+          boxHeight,
+        });
+        if (!isPrimary) {
+          candidate.textContent = "";
+          continue;
+        }
+        candidate.classList.add("translated-inline");
+        candidate.setAttribute("dir", "auto");
+        candidate.setAttribute("aria-label", block.translation);
+        candidate.style.left = `${block.rect.left}px`;
+        candidate.style.top = `${block.rect.top}px`;
+        candidate.style.transform = "none";
+        candidate.style.setProperty("--scale-x", "1");
+        candidate.style.boxSizing = "border-box";
+        candidate.style.width = `${boxWidth}px`;
+        candidate.style.height = `${boxHeight}px`;
+        candidate.style.overflow = "hidden";
+        candidate.style.whiteSpace = "pre";
+        candidate.style.fontFamily = "Vazirmatn, sans-serif";
+        candidate.style.backgroundColor = colors.background;
+        candidate.style.color = colors.foreground;
+        candidate.textContent = block.translation;
+        const fittedSize = fitTranslationFontSize(candidate, block.translation, baseFontSize, boxWidth, boxHeight);
+        shrinkTranslationToBox(candidate, fittedSize);
+      }
     }
 
     let active = true;
     const refitTranslatedSpans = () => {
       if (!active) return;
       for (const item of modified) {
+        if (!item.translation) continue;
         const fittedSize = fitTranslationFontSize(
           item.span,
           item.translation,
