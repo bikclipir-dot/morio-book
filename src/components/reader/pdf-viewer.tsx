@@ -35,36 +35,6 @@ export type TextBlock = {
   color: string;
 };
 
-function fitTranslationFontSize(
-  span: HTMLSpanElement,
-  text: string,
-  sourceSize: number,
-  boxWidth: number,
-  boxHeight: number,
-) {
-  const context = document.createElement("canvas").getContext("2d");
-  if (!context) return sourceSize;
-
-  const computed = getComputedStyle(span);
-  context.font = `${computed.fontWeight} ${sourceSize}px Vazirmatn, sans-serif`;
-  context.direction = /[\u0590-\u08ff]/u.test(text) ? "rtl" : "ltr";
-  const measuredWidth = Math.max(context.measureText(text).width, 1);
-  const widthFit = boxWidth / measuredWidth;
-  const heightFit = boxHeight / Math.max(sourceSize * 1.15, 1);
-  return Math.max(4, sourceSize * Math.min(1, widthFit, heightFit));
-}
-
-function shrinkTranslationToBox(span: HTMLSpanElement, maximumFontSize: number) {
-  span.style.fontSize = `${maximumFontSize}px`;
-  for (let attempt = 0; attempt < 10; attempt += 1) {
-    const widthRatio = span.clientWidth / Math.max(span.scrollWidth, 1);
-    const heightRatio = span.clientHeight / Math.max(span.scrollHeight, 1);
-    if (widthRatio >= 1 && heightRatio >= 1) return;
-    const currentSize = Number.parseFloat(getComputedStyle(span).fontSize) || 4;
-    span.style.fontSize = `${Math.max(4, currentSize * Math.min(widthRatio, heightRatio) * 0.96)}px`;
-  }
-}
-
 type PdfViewerProps = {
   source: string | ArrayBuffer | null;
   page: number;
@@ -532,40 +502,24 @@ export function PdfViewer({
         candidate.style.transform = "none";
         candidate.style.setProperty("--scale-x", "1");
         candidate.style.boxSizing = "border-box";
+        candidate.style.display = "block";
         candidate.style.width = `${boxWidth}px`;
-        candidate.style.height = `${boxHeight}px`;
-        candidate.style.overflow = "hidden";
-        candidate.style.whiteSpace = "pre";
+        candidate.style.height = "auto";
+        candidate.style.minHeight = `${boxHeight}px`;
+        candidate.style.overflow = "visible";
+        candidate.style.whiteSpace = "normal";
+        candidate.style.overflowWrap = "anywhere";
+        candidate.style.lineHeight = "1.45";
+        candidate.style.fontSize = `${baseFontSize}px`;
         candidate.style.fontFamily = "Vazirmatn, sans-serif";
         candidate.style.backgroundColor = colors.background;
         candidate.style.color = colors.foreground;
+        candidate.style.zIndex = "2";
         candidate.textContent = block.translation;
-        const fittedSize = fitTranslationFontSize(candidate, block.translation, baseFontSize, boxWidth, boxHeight);
-        shrinkTranslationToBox(candidate, fittedSize);
       }
     }
 
-    let active = true;
-    const refitTranslatedSpans = () => {
-      if (!active) return;
-      for (const item of modified) {
-        if (!item.translation) continue;
-        const fittedSize = fitTranslationFontSize(
-          item.span,
-          item.translation,
-          item.baseFontSize,
-          item.boxWidth,
-          item.boxHeight,
-        );
-        shrinkTranslationToBox(item.span, fittedSize);
-      }
-    };
-    void document.fonts.load("12px Vazirmatn").then(() => {
-      requestAnimationFrame(refitTranslatedSpans);
-    }).catch(() => undefined);
-
     return () => {
-      active = false;
       for (const item of modified) {
         item.span.textContent = item.text;
         if (item.style === null) item.span.removeAttribute("style");
