@@ -406,11 +406,31 @@ function ReaderShell() {
           return translation.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim();
         });
       }
-      const results = blocks.map((block, index) => ({
-        ...block,
-        translation: paragraphTranslations[index],
-        parts: undefined,
-      }));
+      const results = blocks.flatMap((block, blockIndex) => {
+        const translation = paragraphTranslations[blockIndex];
+        const parts = block.parts?.length ? block.parts : [{ text: block.text, rect: block.rect }];
+        if (parts.length === 1) return [{ ...block, translation }];
+
+        const words = translation.trim().split(/\s+/).filter(Boolean);
+        const totalChars = parts.reduce((sum, part) => sum + part.text.length, 0) || 1;
+        let wordIndex = 0;
+        return parts.map((part, partIndex) => {
+          const remainingParts = parts.length - partIndex - 1;
+          const targetChars = Math.round((part.text.length / totalChars) * words.length);
+          const count = partIndex === parts.length - 1
+            ? words.length - wordIndex
+            : Math.max(0, Math.min(words.length - wordIndex - remainingParts, targetChars));
+          const lineTranslation = words.slice(wordIndex, wordIndex + count).join(" ");
+          wordIndex += count;
+          return {
+            ...block,
+            text: part.text,
+            rect: part.rect,
+            translation: lineTranslation,
+            parts: undefined,
+          };
+        });
+      });
       const fullPageTranslation = paragraphTranslations.join("\n\n");
       const fullPageSource = blocks.map((block) => block.text).join("\n\n");
       setTranslatedBlocks(results);
