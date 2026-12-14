@@ -5,14 +5,6 @@ const electronAPI = {
   maximize: () => ipcRenderer.invoke("window:toggle-maximize"),
   close: () => ipcRenderer.invoke("window:close"),
   recognizeText: (imageDataUrl) => ipcRenderer.invoke("ocr:recognize", imageDataUrl),
-  getOfflineLanguages: () => ipcRenderer.invoke("translation:offline-languages"),
-  downloadOfflineLanguage: (language) => ipcRenderer.invoke("translation:offline-download", language),
-  translateOffline: (input) => ipcRenderer.invoke("translation:offline-translate", input),
-  onOfflineDownloadProgress: (callback) => {
-    const listener = (_event, progress) => callback(progress);
-    ipcRenderer.on("translation:offline-progress", listener);
-    return () => ipcRenderer.removeListener("translation:offline-progress", listener);
-  },
 };
 
 contextBridge.exposeInMainWorld("electronAPI", electronAPI);

@@ -21,7 +21,6 @@ import {
   ChevronDown,
   PanelLeft,
   Bookmark,
-  ScanText,
   Volume2,
   Play,
   Pause,
@@ -38,55 +37,15 @@ import {
 import {
   useSettings,
 } from "@/lib/store";
-import { translateBatchText, translateText } from "@/lib/translate";
-import { segmentPdfPage } from "@/lib/offline-ocr";
-import { recognizePageImage } from "@/lib/offline-ocr";
-import { isDesktopApp } from "@/lib/desktop-translation";
+import { translateText } from "@/lib/translate";
 import { cn } from "@/lib/utils";
 import { SpeechPlayer } from "./speech-player";
-import { OfflineTranslationSettings } from "./offline-translation-settings";
 import {
   PdfViewer,
   type PdfBookmark,
   type SelectionPayload,
   type TextBlock,
 } from "./pdf-viewer";
-
-function groupTextBlocksByLayout(blocks: TextBlock[], regions: Array<{ left: number; top: number; width: number; height: number }>, pageNumber: number) {
-  const groups = new Map<number, TextBlock[]>();
-  const unassigned: TextBlock[] = [];
-
-  for (const block of blocks) {
-    const centerX = block.rect.left + block.rect.width / 2;
-    const centerY = block.rect.top + block.rect.height / 2;
-    const regionIndex = regions.findIndex((region) =>
-      centerX >= region.left && centerX <= region.left + region.width &&
-      centerY >= region.top && centerY <= region.top + region.height,
-    );
-    if (regionIndex < 0) unassigned.push(block);
-    else groups.set(regionIndex, [...(groups.get(regionIndex) ?? []), block]);
-  }
-
-  const merged = [...groups.entries()].map(([regionIndex, group]) => {
-    const left = Math.min(...group.map((block) => block.rect.left));
-    const top = Math.min(...group.map((block) => block.rect.top));
-    const right = Math.max(...group.map((block) => block.rect.left + block.rect.width));
-    const bottom = Math.max(...group.map((block) => block.rect.top + block.rect.height));
-    const isRtl = group.some((block) => /[\u0590-\u08ff]/u.test(block.text));
-    const ordered = [...group].sort((a, b) => {
-      const verticalDifference = a.rect.top - b.rect.top;
-      return Math.abs(verticalDifference) > 4 ? verticalDifference : isRtl ? b.rect.left - a.rect.left : a.rect.left - b.rect.left;
-    });
-    return {
-      ...ordered[0],
-      text: ordered.map((block) => block.text).join(" ").replace(/\s+/g, " ").trim(),
-      rect: { left, top, width: right - left, height: bottom - top },
-      parts: ordered.flatMap((block) => block.parts?.length ? block.parts : [{ text: block.text, rect: block.rect, fontSize: block.fontSize }]),
-      paragraphSignature: `layout-${pageNumber}-${regionIndex}`,
-    };
-  });
-  return [...merged, ...unassigned].sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
-}
 
 function BookmarkTree({ items, onSelect }: { items: PdfBookmark[]; onSelect: (page: number) => void }) {
   return (
@@ -120,35 +79,19 @@ function ReaderShell() {
   const mode = useSettings((s) => s.mode);
   const setMode = useSettings((s) => s.setMode);
   const autoTranslate = useSettings((s) => s.autoTranslate);
-  const autoOcr = useSettings((s) => s.autoOcr);
   const page = useSettings((s) => s.page);
   const zoom = useSettings((s) => s.zoom);
   const pdfSource = useSettings((s) => s.pdfSource);
   const uploadName = useSettings((s) => s.uploadName);
   const history = useSettings((s) => s.history);
-  const translationEngine = useSettings((s) => s.translationEngine);
+  const translationProviders = useSettings((s) => s.translationProviders);
   const setTheme = useSettings((s) => s.setTheme);
-  const setAutoOcr = useSettings((s) => s.setAutoOcr);
   const setPage = useSettings((s) => s.setPage);
   const setZoom = useSettings((s) => s.setZoom);
   const setPdfSource = useSettings((s) => s.setPdfSource);
   const bookmarksOpen = useSettings((s) => s.bookmarksOpen);
   const setBookmarksOpen = useSettings((s) => s.setBookmarksOpen);
   const addHistory = useSettings((s) => s.addHistory);
-  const translateWithSelectedEngine = useCallback(async (input: { text: string; sourceLang: string; targetLang: string }) => {
-    if (translationEngine === "offline" && isDesktopApp()) {
-      if (!window.electronAPI?.translateOffline) {
-        return { ok: false as const, error: "ترجمه آفلاین دسکتاپ آماده نیست." };
-      }
-      try {
-        const result = await window.electronAPI.translateOffline(input);
-        return { ok: true as const, text: result.text };
-      } catch (error) {
-        return { ok: false as const, error: error instanceof Error ? error.message : "ترجمه آفلاین انجام نشد." };
-      }
-    }
-    return translateText(input);
-  }, [translationEngine]);
 
   const [numPages, setNumPages] = useState(1);
   const [pageInput, setPageInput] = useState(String(page));
@@ -180,11 +123,7 @@ function ReaderShell() {
   const [pageTextItems, setPageTextItems] = useState<string[]>([]);
   const [translatedPageText, setTranslatedPageText] = useState<string | null>(null);
   const [pageBlocks, setPageBlocks] = useState<TextBlock[]>([]);
-  const [pageBlocksPage, setPageBlocksPage] = useState(0);
   const [pageImage, setPageImage] = useState<string | null>(null);
-  const [pageImagePage, setPageImagePage] = useState(0);
-  const [pageImageSize, setPageImageSize] = useState({ width: 0, height: 0 });
-  const [ocrRunning, setOcrRunning] = useState(false);
   const [translatedBlocks, setTranslatedBlocks] = useState<Array<TextBlock & { translation: string }> | null>(null);
   const [pageTranslating, setPageTranslating] = useState(false);
   const [floatCard, setFloatCard] = useState<{
@@ -195,10 +134,6 @@ function ReaderShell() {
   } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const translatingFor = useRef<string | null>(null);
-  const activePageRef = useRef(page);
-  const autoOcrPageRef = useRef<number | null>(null);
-  const autoTranslatePageRef = useRef("");
-  activePageRef.current = page;
   const [speechText, setSpeechText] = useState<{ text: string; label: string; lang: string } | null>(null);
   const stopSpeech = useCallback(() => {
     setSpeechText(null);
@@ -296,11 +231,12 @@ function ReaderShell() {
       setError(null);
       setShowBtn(false);
       try {
-        const res = await translateWithSelectedEngine({
-          text: payload.text,
-          sourceLang,
-          targetLang,
-        });
+      const res = await translateText({
+        text: payload.text,
+        sourceLang,
+        targetLang,
+        providers: translationProviders.filter((provider) => provider.enabled).map((provider) => provider.id),
+      });
         if (!res.ok) {
           setError(res.error);
           return;
@@ -329,7 +265,7 @@ function ReaderShell() {
         translatingFor.current = null;
       }
     },
-    [addHistory, mode, sourceLang, targetLang, translateWithSelectedEngine],
+    [addHistory, mode, sourceLang, targetLang],
   );
 
   const handleSelection = useCallback(
@@ -342,13 +278,17 @@ function ReaderShell() {
       setFloatCard(null);
       setPending(payload);
       setError(null);
+      if (autoTranslate) {
+        void runTranslate(payload);
+        return;
+      }
       const pad = 12;
       const x = Math.min(window.innerWidth - 140, payload.mouseX + pad);
       const y = Math.min(window.innerHeight - 56, payload.mouseY + pad);
       setBtnPos({ x: Math.max(8, x), y: Math.max(8, y) });
       setShowBtn(true);
     },
-    [],
+    [autoTranslate, runTranslate],
   );
 
   async function onPickFile(file: File | undefined) {
@@ -364,8 +304,8 @@ function ReaderShell() {
   }
 
 
-  const translateWholePage = useCallback(async (forceTranslate = false) => {
-    if (!forceTranslate && translatedBlocks?.some((block) => block.translation.trim())) {
+  async function translateWholePage() {
+    if (translatedBlocks) {
       setTranslatedBlocks(null);
       setTranslatedPageText(null);
         setCurrent(null);
@@ -375,47 +315,39 @@ function ReaderShell() {
     setPageTranslating(true);
     setError(null);
     try {
-      const blocks = pageBlocks.filter((block) => block.text.trim());
+      const blocks = pageBlocks;
       if (!blocks.length) throw new Error("No text was detected on this page.");
-      let paragraphTranslations: string[];
-      if (translationEngine === "offline" && isDesktopApp()) {
-        const offlineResults = await Promise.all(blocks.map((block) =>
-          translateWithSelectedEngine({ text: block.text, sourceLang, targetLang }),
-        ));
-        const failed = offlineResults.find((result) => !result.ok);
-        if (failed && !failed.ok) throw new Error(failed.error);
-        paragraphTranslations = offlineResults.map((result) => {
-          if (!result.ok) throw new Error(result.error);
-          return result.text.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim();
-        });
-      } else {
-        const batch = await translateBatchText({
+      const paragraphTranslations: string[] = [];
+      const results = await Promise.all(blocks.map(async (block, index) => {
+        const res = await translateText({
+          text: block.text,
           sourceLang,
           targetLang,
-          blocks: blocks.map((block, index) => ({
-            id: `paragraph-${index}`,
-            category: "paragraph" as const,
-            text: block.text,
-          })),
+          providers: translationProviders.filter((provider) => provider.enabled).map((provider) => provider.id),
         });
-        if (!batch.ok) throw new Error(batch.error);
-        const translatedById = new Map(batch.blocks.map((block) => [block.id, block.text]));
-        paragraphTranslations = blocks.map((_block, index) => {
-          const translation = translatedById.get(`paragraph-${index}`);
-          if (!translation) throw new Error("پاسخ یکی از بخش‌های ترجمه دریافت نشد.");
-          return translation.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim();
+        if (!res.ok) throw new Error(res.error);
+        paragraphTranslations[index] = res.text.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim();
+        const parts = block.parts ?? [{ text: block.text, rect: block.rect }];
+        if (parts.length === 1) return { ...block, translation: res.text };
+        const words = res.text.trim().split(/\s+/).filter(Boolean);
+        const totalChars = parts.reduce((sum, part) => sum + part.text.length, 0) || 1;
+        let wordIndex = 0;
+        const segmented = parts.map((part, index) => {
+          const remainingParts = parts.length - index - 1;
+          const targetChars = Math.round((part.text.length / totalChars) * words.length);
+          const count = index === parts.length - 1
+            ? words.length - wordIndex
+            : Math.max(0, Math.min(words.length - wordIndex - remainingParts, targetChars));
+          const translation = words.slice(wordIndex, wordIndex + count).join(" ");
+          wordIndex += count;
+          return { ...block, text: part.text, rect: part.rect, translation, parts: undefined };
         });
-      }
-      const results = blocks.map((block, index) => ({
-        ...block,
-        translation: paragraphTranslations[index],
-      }));
-      const fullPageTranslation = paragraphTranslations.join("\n\n");
-      const fullPageSource = blocks.map((block) => block.text).join("\n\n");
+        return segmented;
+      })).then((items) => items.flat());
       setTranslatedBlocks(results);
-      setTranslatedPageText(fullPageTranslation);
-      setCurrent({ source: fullPageSource, translation: fullPageTranslation });
-      addHistory({ source: fullPageSource, translation: fullPageTranslation, sourceLang, targetLang });
+      setTranslatedPageText(paragraphTranslations.join("\n\n"));
+      setCurrent({ source: blocks.map((block) => block.text).join("\n\n"), translation: results.map((block) => block.translation).join("\n\n") });
+      addHistory({ source: blocks.map((block) => block.text).join("\n\n"), translation: results.map((block) => block.translation).join("\n\n"), sourceLang, targetLang });
       setSettingsOpen(false);
     } catch (error) {
       console.error("[v0] Page translation failed", error);
@@ -423,68 +355,7 @@ function ReaderShell() {
     } finally {
       setPageTranslating(false);
     }
-  }, [addHistory, pageBlocks, pageTranslating, sourceLang, targetLang, translatedBlocks, translationEngine, translateWithSelectedEngine]);
-
-
-  const runPageOcr = useCallback(async () => {
-    const requestedPage = page;
-    if (!pageImage || pageImagePage !== requestedPage || !pageImageSize.width || !pageImageSize.height || ocrRunning) return;
-    autoOcrPageRef.current = requestedPage;
-    setOcrRunning(true);
-    setError(null);
-    try {
-      const result = await recognizePageImage(pageImage, pageImageSize.width, pageImageSize.height);
-      if (activePageRef.current !== requestedPage) return;
-      if (!result.items.length) throw new Error("No readable text was found on this page.");
-      const blocks: TextBlock[] = result.items.map((item, index) => {
-        const rect = { left: item.left, top: item.top, width: item.width, height: item.height };
-        return {
-          text: item.text,
-        rect,
-        parts: item.parts,
-        paragraphSignature: `ocr-${requestedPage}-${index}`,
-          fontSize: item.fontSize,
-          fontFamily: "sans-serif",
-          fontWeight: "400",
-          fontStyle: "normal",
-          color: "currentColor",
-        };
-      });
-      setPageText(result.text);
-      setPageTextItems(result.items.map((item) => item.text));
-      setPageBlocks(blocks);
-      setPageBlocksPage(requestedPage);
-      setTranslatedBlocks(null);
-      setTranslatedPageText(null);
-      setCurrent(null);
-    } catch (ocrError) {
-      if (activePageRef.current === requestedPage) {
-        setError(ocrError instanceof Error ? ocrError.message : "Offline OCR could not read this page.");
-      }
-    } finally {
-      setOcrRunning(false);
-    }
-  }, [ocrRunning, page, pageImage, pageImagePage, pageImageSize.height, pageImageSize.width]);
-
-  useEffect(() => {
-    autoOcrPageRef.current = null;
-    autoTranslatePageRef.current = "";
-  }, [page]);
-
-  useEffect(() => {
-    if (!autoOcr || pageImagePage !== page || pageBlocksPage !== page || pageBlocks.length > 0 || ocrRunning) return;
-    if (autoOcrPageRef.current === page) return;
-    autoOcrPageRef.current = page;
-    void runPageOcr();
-  }, [autoOcr, page, pageBlocks.length, pageBlocksPage, pageImagePage, ocrRunning, runPageOcr]);
-
-  useEffect(() => {
-    if (!autoTranslate || pageBlocksPage !== page || !pageBlocks.length || pageTranslating) return;
-    const key = `${page}:${sourceLang}:${targetLang}`;
-    if (autoTranslatePageRef.current === key) return;
-    autoTranslatePageRef.current = key;
-    void translateWholePage(true);
-  }, [autoTranslate, page, pageBlocks, pageBlocksPage, pageTranslating, sourceLang, targetLang, translateWholePage]);
+  }
 
   const split = mode === "split";
 
@@ -648,17 +519,6 @@ function ReaderShell() {
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label={ocrRunning ? "Detecting paragraph layout" : "Group text by paragraph layout"}
-            aria-busy={ocrRunning}
-            title={ocrRunning ? "Detecting paragraph layout" : "Group text by paragraph layout"}
-            disabled={ocrRunning || !pageImage || pageImagePage !== page}
-            onClick={() => void runPageOcr()}
-          >
-            {ocrRunning ? <LoaderCircle className="size-4 animate-spin" /> : <ScanText className="size-4" />}
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
             aria-label={translatedBlocks ? "Restore original" : "Translate page"}
             disabled={pageTranslating || (!translatedBlocks && !pageBlocks.length)}
             onClick={() => void translateWholePage()}
@@ -723,8 +583,7 @@ function ReaderShell() {
       </div>
       <div className="reader-mobile-dock fixed inset-x-2 bottom-2 z-40 flex items-center gap-1 rounded-2xl border border-white/15 bg-[var(--header)]/90 p-1.5 text-white shadow-[var(--shadow-float)] backdrop-blur-2xl sm:hidden" dir="ltr">
 
-        <Button className="min-w-0 flex-1" variant="ghost" size="icon-sm" aria-label={ocrRunning ? "Detecting paragraph layout" : "Group text by paragraph layout"} aria-busy={ocrRunning} title={ocrRunning ? "Detecting paragraph layout" : "Group text by paragraph layout"} disabled={ocrRunning || !pageImage || pageImagePage !== page} onClick={() => void runPageOcr()}>{ocrRunning ? <LoaderCircle className="size-4 animate-spin" /> : <ScanText className="size-4" />}</Button>
-  <Button className="min-w-0 flex-1" variant="ghost" size="icon-sm" aria-label={translatedBlocks ? "Restore original" : "Translate page"} disabled={pageTranslating || (!translatedBlocks && !pageBlocks.length)} onClick={() => void translateWholePage()}>{pageTranslating ? <LoaderCircle className="size-4 animate-spin" /> : translatedPageText ? <RotateCcw className="size-4" /> : <Languages className="size-4" />}</Button>
+        <Button className="min-w-0 flex-1" variant="ghost" size="icon-sm" aria-label={translatedBlocks ? "Restore original" : "Translate page"} disabled={pageTranslating || (!translatedBlocks && !pageBlocks.length)} onClick={() => void translateWholePage()}>{pageTranslating ? <LoaderCircle className="size-4 animate-spin" /> : translatedPageText ? <RotateCcw className="size-4" /> : <Languages className="size-4" />}</Button>
         <Button className="min-w-0 flex-1" variant="ghost" size="icon-sm" aria-label="Read whole page" disabled={loading || !(translatedPageText?.trim() || pageBlocks.length || pageText.trim())} onClick={() => speakText((translatedPageText && translatedPageText.trim()) || pageBlocks.map((block) => block.text).join("\\n\\n") || pageText, "Whole page", translatedPageText ? targetLang : sourceLang)}><Volume2 className="size-4" /></Button>
         <Button className="min-w-0 flex-1" variant="ghost" size="icon-sm" aria-label="Open another PDF" onClick={() => fileRef.current?.click()}><FileUp className="size-4" /></Button>
         <Button className="min-w-0 flex-1" variant="ghost" size="icon-sm" aria-label={theme === "dark" ? "Light mode" : "Dark mode"} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}</Button>
@@ -779,22 +638,13 @@ function ReaderShell() {
           onSelection={handleSelection}
           pdfDarkMode={pdfDarkMode}
           onPageText={setPageText}
-          onPageImage={(image, width, height, pageNumber) => {
-            setPageImage(image);
-            setPageImageSize({ width, height });
-            setPageImagePage(pageNumber);
-          }}
+          onPageImage={setPageImage}
           onTextItems={setPageTextItems}
-          onTextBlocks={(blocks, pageNumber) => {
-            if (
-              pageBlocksPage === pageNumber &&
-              pageBlocks.some((block) => block.paragraphSignature?.startsWith("ocr-"))
-            ) return;
+          onTextBlocks={(blocks) => {
             setPageBlocks(blocks);
-            setPageBlocksPage(pageNumber);
             setTranslatedBlocks((previous) => {
               if (!previous) return previous;
-              const next = blocks.map((block, index) => {
+              return blocks.map((block, index) => {
                 const previousBlock = previous[index];
                 return {
                   ...block,
@@ -804,11 +654,9 @@ function ReaderShell() {
                       : "",
                 };
               }).filter((block) => block.translation.trim());
-              return next.length ? next : null;
             });
           }}
           translatedBlocks={translatedBlocks}
-          ocrBlocks={pageBlocksPage === page && pageBlocks.some((block) => block.paragraphSignature?.startsWith("ocr-")) ? pageBlocks : []}
           className="min-h-[min(24rem,58dvh)] min-w-0 flex-1 max-md:flex-[2]"
         />
         {split ? (
@@ -1030,15 +878,16 @@ function SettingsDialog({
   const targetLang = useSettings((s) => s.targetLang);
   const mode = useSettings((s) => s.mode);
   const autoTranslate = useSettings((s) => s.autoTranslate);
-  const autoOcr = useSettings((s) => s.autoOcr);
   const theme = useSettings((s) => s.theme);
   const pdfDarkMode = useSettings((s) => s.pdfDarkMode);
   const zoom = useSettings((s) => s.zoom);
+  const translationProviders = useSettings((s) => s.translationProviders);
+  const setTranslationProviderEnabled = useSettings((s) => s.setTranslationProviderEnabled);
+  const moveTranslationProvider = useSettings((s) => s.moveTranslationProvider);
   const setSourceLang = useSettings((s) => s.setSourceLang);
   const setTargetLang = useSettings((s) => s.setTargetLang);
   const setMode = useSettings((s) => s.setMode);
   const setAutoTranslate = useSettings((s) => s.setAutoTranslate);
-  const setAutoOcr = useSettings((s) => s.setAutoOcr);
   const setTheme = useSettings((s) => s.setTheme);
   const setPdfDarkMode = useSettings((s) => s.setPdfDarkMode);
   const setZoom = useSettings((s) => s.setZoom);
@@ -1095,25 +944,42 @@ function SettingsDialog({
               </div>
             </section>
 
-            <OfflineTranslationSettings />
+            <section className="space-y-3">
+              <div>
+                <h3 className="text-xs font-medium text-muted">Translation services</h3>
+                <p className="mt-1 text-[11px] text-subtle">Services are tried from top to bottom. Disabled services are skipped.</p>
+              </div>
+              <div className="space-y-2">
+{translationProviders.filter((provider) => provider.id !== "medical").map((provider, index) => {
+                const label = provider.id === "google" ? "Google Translate" : provider.id === "mymemory" ? "MyMemory" : "Lingva Translate";
+                  return (
+                    <div key={provider.id} className="flex items-center gap-2 rounded-xl bg-bg px-3 py-2.5 shadow-[var(--shadow-border)]">
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                        <span className="w-5 text-center text-xs tabular-nums text-subtle">{index + 1}</span>
+                        <span className="truncate text-sm">{label}</span>
+                      </div>
+                      <button type="button" className="rounded-md p-1.5 text-muted hover:bg-fg/8 hover:text-fg disabled:opacity-30" onClick={() => moveTranslationProvider(provider.id, "up")} disabled={index === 0} aria-label={`Move ${label} up`}>↑</button>
+                      <button type="button" className="rounded-md p-1.5 text-muted hover:bg-fg/8 hover:text-fg disabled:opacity-30" onClick={() => moveTranslationProvider(provider.id, "down")} disabled={index === translationProviders.length - 1} aria-label={`Move ${label} down`}>↓</button>
+                      <Switch checked={provider.enabled} onCheckedChange={(enabled) => setTranslationProviderEnabled(provider.id, enabled)} aria-label={`Enable ${label}`} />
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
 
             <section className="space-y-3">
-              <div className="space-y-3">
-                <h3 className="text-xs font-medium text-muted">Automatic page actions</h3>
-                <div className="flex items-center justify-between gap-3 rounded-xl bg-bg px-3 py-3 shadow-[var(--shadow-border)]">
-                  <div>
-                    <p className="text-sm font-medium">Auto paragraph grouping</p>
-                    <p className="text-[11px] text-subtle">Recognize scanned pages when you open them.</p>
-                  </div>
-                  <Switch checked={autoOcr} onCheckedChange={setAutoOcr} aria-label="Auto paragraph grouping" />
+              <div className="flex items-center justify-between gap-3 rounded-xl bg-bg px-3 py-3 shadow-[var(--shadow-border)]">
+                <div>
+                  <p className="text-sm font-medium">Auto-translate</p>
+                  <p className="text-[11px] text-subtle">
+                    Translate automatically after a selection is completed.
+                  </p>
                 </div>
-                <div className="flex items-center justify-between gap-3 rounded-xl bg-bg px-3 py-3 shadow-[var(--shadow-border)]">
-                  <div>
-                    <p className="text-sm font-medium">Auto-translate</p>
-                    <p className="text-[11px] text-subtle">Translate each page when you open it.</p>
-                  </div>
-                  <Switch checked={autoTranslate} onCheckedChange={setAutoTranslate} aria-label="Auto-translate" />
-                </div>
+                <Switch
+                  checked={autoTranslate}
+                  onCheckedChange={setAutoTranslate}
+                  aria-label="Auto-translate"
+                />
               </div>
               <div className="flex flex-col items-stretch gap-2 rounded-xl bg-bg px-3 py-3 shadow-[var(--shadow-border)] sm:flex-row sm:items-center sm:justify-between sm:gap-3">
                 <div>
