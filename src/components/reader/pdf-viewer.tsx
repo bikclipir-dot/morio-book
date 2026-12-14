@@ -25,7 +25,7 @@ export type PdfBookmark = {
 export type TextBlock = {
   text: string;
   rect: OverlayRect;
-  parts?: Array<{ text: string; rect: OverlayRect }>;
+  parts?: Array<{ text: string; rect: OverlayRect; fontSize?: number }>;
   paragraphSignature?: string;
 
   fontSize: number;
@@ -45,10 +45,11 @@ type PdfViewerProps = {
   onBookmarks?: (bookmarks: PdfBookmark[]) => void;
   onSelection: (payload: SelectionPayload | null) => void;
   onPageText?: (text: string) => void;
-  onPageImage?: (imageDataUrl: string) => void;
+  onPageImage?: (imageDataUrl: string, pageWidth: number, pageHeight: number, pageNumber: number) => void;
   onTextItems?: (items: string[]) => void;
-  onTextBlocks?: (blocks: TextBlock[]) => void;
+  onTextBlocks?: (blocks: TextBlock[], pageNumber: number) => void;
   translatedBlocks?: Array<TextBlock & { translation: string }> | null;
+  ocrBlocks?: TextBlock[];
   className?: string;
 };
 
@@ -66,12 +67,14 @@ export function PdfViewer({
   onTextItems,
   onTextBlocks,
   translatedBlocks,
+  ocrBlocks = [],
   className,
 }: PdfViewerProps) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const pageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const textLayerRef = useRef<HTMLDivElement>(null);
+  const ocrLayerRef = useRef<HTMLDivElement>(null);
   const pdfRef = useRef<PDFDocumentProxy | null>(null);
   const renderTaskRef = useRef<RenderTask | null>(null);
   const onNumPagesRef = useRef(onNumPages);
@@ -90,6 +93,7 @@ export function PdfViewer({
   const [status, setStatus] = useState<"empty" | "loading" | "ready" | "error">("empty");
   const [error, setError] = useState<string | null>(null);
   const [pageSize, setPageSize] = useState({ width: 396, height: 612 });
+  const [fitScale, setFitScale] = useState(1);
   const [viewWidth, setViewWidth] = useState(0);
   const [docGen, setDocGen] = useState(0);
 
@@ -193,9 +197,9 @@ export function PdfViewer({
       if (cancelled) return;
 
       const available = Math.max(260, viewWidth - 40);
-      const base = pdfPage.getViewport({ scale: 1 });
-      const scale = (available / base.width) * zoom;
-      const viewport = pdfPage.getViewport({ scale });
+      const fitScale = available / pdfPage.getViewport({ scale: 1 }).width;
+      const viewport = pdfPage.getViewport({ scale: 1 });
+      setFitScale(fitScale);
       setPageSize({ width: viewport.width, height: viewport.height });
 
       const canvas = canvasRef.current;
@@ -203,12 +207,12 @@ export function PdfViewer({
       const pageEl = pageRef.current;
       if (!canvas || !textLayerDiv || !pageEl) return;
 
-      const outputScale = window.devicePixelRatio || 1;
+      const outputScale = (window.devicePixelRatio || 1) * fitScale;
       canvas.width = Math.floor(viewport.width * outputScale);
       canvas.height = Math.floor(viewport.height * outputScale);
       canvas.style.width = `${Math.floor(viewport.width)}px`;
       canvas.style.height = `${Math.floor(viewport.height)}px`;
-      pageEl.style.setProperty("--total-scale-factor", String(scale));
+      pageEl.style.setProperty("--total-scale-factor", "1");
       pageEl.style.width = `${Math.floor(viewport.width)}px`;
       pageEl.style.height = `${Math.floor(viewport.height)}px`;
 
@@ -252,7 +256,7 @@ export function PdfViewer({
           .map((item) => ("str" in item && typeof item.str === "string" ? item.str : ""))
           .filter(Boolean),
       );
-      onPageImage?.(canvas.toDataURL("image/png"));
+      onPageImage?.(canvas.toDataURL("image/png"), viewport.width, viewport.height, page);
       const blocks: TextBlock[] = [];
       let pendingLineBreak = false;
       for (const item of textContent.items) {
@@ -263,7 +267,7 @@ export function PdfViewer({
         }
         const style = textContent.styles[item.fontName];
         const [, , , scaleY, x, y] = item.transform;
-        const fontSize = Math.max(8, Math.abs(scaleY) * scale);
+        const fontSize = Math.max(8, Math.abs(scaleY));
         const itemBottom = y - (item.height || Math.abs(scaleY));
         const itemRight = x + item.width;
         const points = [
@@ -331,23 +335,7 @@ export function PdfViewer({
         }
         pendingLineBreak = "hasEOL" in item && item.hasEOL === true;
       }
-      const desktopApi = typeof window !== "undefined"
-        ? (window as Window & { morioDesktop?: { isDesktop?: boolean; recognizeText?: (imageDataUrl: string) => Promise<string> } }).morioDesktop
-        : undefined;
-      if (!blocks.length && desktopApi?.isDesktop && desktopApi.recognizeText) {
-        try {
-          const ocrText = (await desktopApi.recognizeText(canvas.toDataURL("image/png"))).replace(/\s+/g, " ").trim();
-          if (ocrText) {
-            const rect = { left: 24, top: 24, width: Math.max(40, viewport.width - 48), height: Math.max(32, viewport.height - 48) };
-            blocks.push({ text: ocrText, rect, parts: [{ text: ocrText, rect }], paragraphSignature: "ocr", fontSize: Math.max(14, viewport.width / 48), fontFamily: "sans-serif", fontWeight: "400", fontStyle: "normal", color: "currentColor" });
-            onPageTextRef.current?.(ocrText);
-            onTextItemsRef.current?.([ocrText]);
-          }
-        } catch (ocrError) {
-          console.warn("[v0] Offline OCR unavailable", ocrError);
-        }
-      }
-      onTextBlocksRef.current?.(blocks);
+      onTextBlocksRef.current?.(blocks, page);
       textLayerDiv.innerHTML = "";
       textLayerDiv.style.width = `${viewport.width}px`;
       textLayerDiv.style.height = `${viewport.height}px`;
@@ -367,7 +355,8 @@ export function PdfViewer({
       cancelled = true;
       renderTaskRef.current?.cancel();
     };
-  }, [docGen, page, zoom, viewWidth]);
+  }, [docGen, page, viewWidth]);
+
 
   const selectionPointRef = useRef({ x: 0, y: 0 });
   const selectionFrameRef = useRef<number | null>(null);
@@ -382,34 +371,45 @@ export function PdfViewer({
   }
 
   function commitSelection(x: number, y: number) {
-    const layer = textLayerRef.current;
-    if (!layer) return;
+    const pageEl = pageRef.current;
+    if (!pageEl) return;
     const sel = window.getSelection();
     if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
       onSelectionRef.current(null);
       return;
     }
     const anchor = sel.anchorNode;
-    if (!anchor || !layer.contains(anchor)) {
+    if (
+      !anchor ||
+      (!textLayerRef.current?.contains(anchor) && !ocrLayerRef.current?.contains(anchor))
+    ) {
       onSelectionRef.current(null);
       return;
     }
-    const text = sel.toString().replace(/\s+/g, " ").trim();
-    if (!text) {
+  const selectedText = sel.toString().replace(/\s+/g, " ").trim();
+  const anchorElement = anchor instanceof Element ? anchor : anchor.parentElement;
+  const translatedBlock = anchorElement?.closest<HTMLElement>(".translated-inline");
+  const translatedText = translatedBlock?.getAttribute("aria-label")?.trim();
+  const selectionMatchesTranslation = Boolean(
+    translatedBlock &&
+      selectedText.replace(/\s/gu, "") ===
+        (translatedBlock.textContent ?? "").replace(/\s/gu, ""),
+  );
+  const text = selectionMatchesTranslation && translatedText ? translatedText : selectedText;
+  if (!text) {
       onSelectionRef.current(null);
       return;
     }
     const range = sel.getRangeAt(0);
-    const pageEl = pageRef.current;
-    if (!pageEl) return;
     const pageBox = pageEl.getBoundingClientRect();
+    const coordinateScale = pageBox.width / Math.max(pageSize.width, 1);
     const rects: OverlayRect[] = [...range.getClientRects()]
       .filter((rect) => rect.width > 1 && rect.height > 1)
       .map((rect) => ({
-        left: rect.left - pageBox.left,
-        top: rect.top - pageBox.top,
-        width: rect.width,
-        height: rect.height,
+        left: (rect.left - pageBox.left) / coordinateScale,
+        top: (rect.top - pageBox.top) / coordinateScale,
+        width: rect.width / coordinateScale,
+        height: rect.height / coordinateScale,
       }));
     onSelectionRef.current({
       text,
@@ -434,7 +434,12 @@ export function PdfViewer({
     const handleSelectionChange = () => {
       const selection = window.getSelection();
       const anchor = selection?.anchorNode;
-      if (anchor && textLayerRef.current?.contains(anchor)) scheduleSelectionCommit();
+      if (
+        anchor &&
+        (textLayerRef.current?.contains(anchor) || ocrLayerRef.current?.contains(anchor))
+      ) {
+        scheduleSelectionCommit();
+      }
     };
     document.addEventListener("selectionchange", handleSelectionChange);
     return () => {
@@ -494,47 +499,89 @@ export function PdfViewer({
       onPointerCancel={handlePointerEnd}
       onSelect={scheduleSelectionCommit}
     >
-      <div className="flex min-h-full justify-center p-4 sm:p-6">
+      <div className="flex min-h-full justify-start p-4 sm:p-6">
         <div
-          ref={pageRef}
-          className={cn("pdf-page relative bg-paper shadow-[var(--shadow-page)]", pdfDarkMode && "pdf-page-dark")}
+          className="relative mx-auto shrink-0"
           style={{
-            width: pageSize.width,
-            height: pageSize.height,
-            ["--scale-round-x" as string]: "1px",
-            ["--scale-round-y" as string]: "1px",
+            width: pageSize.width * fitScale * zoom,
+            height: pageSize.height * fitScale * zoom,
           }}
         >
+          <div
+            ref={pageRef}
+            className={cn("pdf-page absolute left-0 top-0 bg-paper shadow-[var(--shadow-page)]", pdfDarkMode && "pdf-page-dark")}
+            style={{
+              width: pageSize.width,
+              height: pageSize.height,
+              transform: `scale(${fitScale * zoom})`,
+              transformOrigin: "top left",
+              ["--scale-round-x" as string]: "1px",
+              ["--scale-round-y" as string]: "1px",
+            }}
+          >
           <canvas ref={canvasRef} className={cn("pdf-canvas block h-full w-full", pdfDarkMode && "pdf-canvas-dark")} />
-          <div ref={textLayerRef} className={cn("textLayer", translatedBlocks?.length && "translated-source-hidden")} />
-  {translatedBlocks?.map((block, index) => {
-  const blockWidth = Math.max(block.rect.width, 24);
-  const originalFontSize = Math.max(block.fontSize, 10);
-  const estimatedWidth = block.translation.length * originalFontSize * 0.56;
-  const fittedFontSize = estimatedWidth > blockWidth
-    ? Math.max(7, (blockWidth / Math.max(estimatedWidth, 1)) * originalFontSize)
-    : originalFontSize;
-  return (
-  <div
-  key={`${index}-${block.text.slice(0, 12)}`}
-  className="translated-block"
-              dir="auto"
-              aria-label="Translated paragraph"
-              style={{
-                left: block.rect.left,
-                top: block.rect.top - fittedFontSize * 0.75,
-  width: blockWidth,
-  minHeight: fittedFontSize * 1.35,
-  fontSize: fittedFontSize,
-                fontFamily: "Vazirmatn",
-                fontWeight: block.fontWeight,
-                fontStyle: block.fontStyle,
-              }}
-  >
-  {block.translation}
-  </div>
-  );
-  })}
+          <div
+            ref={textLayerRef}
+            className={cn("textLayer", translatedBlocks?.length && "translated-source-hidden")}
+          />
+          {translatedBlocks?.map((block, index) => {
+            const blockWidth = Math.max(block.rect.width, 24);
+            const originalFontSize = Math.max(block.fontSize, 10);
+            const estimatedWidth = block.translation.length * originalFontSize * 0.56;
+            const fittedFontSize = estimatedWidth > blockWidth
+              ? Math.max(7, (blockWidth / Math.max(estimatedWidth, 1)) * originalFontSize)
+              : originalFontSize;
+            return (
+              <div
+                key={`${index}-${block.text.slice(0, 12)}`}
+                className="translated-block"
+                dir="auto"
+                aria-label="Translated paragraph"
+                style={{
+                  left: block.rect.left,
+                  top: block.rect.top - fittedFontSize * 0.75,
+                  width: blockWidth,
+                  minHeight: fittedFontSize * 1.35,
+                  fontSize: fittedFontSize,
+                  fontFamily: "Vazirmatn",
+                  fontWeight: block.fontWeight,
+                  fontStyle: block.fontStyle,
+                }}
+              >
+                {block.translation}
+              </div>
+            );
+          })}
+          {ocrBlocks.length ? (
+            <div
+              ref={ocrLayerRef}
+              aria-hidden={!translatedBlocks?.length}
+              className="absolute inset-0 z-[2]"
+            >
+              {ocrBlocks.flatMap((block, blockIndex) =>
+                (block.parts?.length ? block.parts : [{ text: block.text, rect: block.rect, fontSize: block.fontSize }]).map((line, lineIndex) => (
+                  <span
+                    key={`${block.paragraphSignature ?? blockIndex}-${lineIndex}`}
+                    dir="auto"
+                    className="absolute select-text text-transparent"
+                    style={{
+                      left: line.rect.left,
+                      top: line.rect.top,
+                      width: Math.max(line.rect.width, 1),
+                      height: Math.max(line.rect.height, 1),
+                      fontSize: line.fontSize ?? block.fontSize,
+                      lineHeight: 1.15,
+                      whiteSpace: "pre",
+                      cursor: "text",
+                    }}
+                  >
+                    {line.text}{" "}
+                  </span>
+                )),
+              )}
+            </div>
+          ) : null}
+
 {status === "loading" ? (
   <div className="absolute inset-0 z-10 flex items-center justify-center bg-paper/80 text-sm text-muted">
   Opening page…
@@ -549,6 +596,7 @@ export function PdfViewer({
               {error}
             </div>
           ) : null}
+          </div>
         </div>
       </div>
     </div>

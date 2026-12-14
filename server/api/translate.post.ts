@@ -1,77 +1,142 @@
 import { defineEventHandler, readBody, setResponseStatus } from "h3";
 
-const MEDICAL_DICTIONARY: Record<string, string> = {
-  "blood pressure": "فشار خون",
-  "heart rate": "ضربان قلب",
-  "heart failure": "نارسایی قلبی",
-  "blood glucose": "قند خون",
-  "blood sugar": "قند خون",
-  "diabetes mellitus": "دیابت شیرین",
-  "type 2 diabetes": "دیابت نوع ۲",
-  hypertension: "پرفشاری خون",
-  hypotension: "افت فشار خون",
-  "myocardial infarction": "سکته قلبی",
-  stroke: "سکته مغزی",
-  inflammation: "التهاب",
-  infection: "عفونت",
-  "immune system": "سیستم ایمنی",
-  "side effects": "عوارض جانبی",
-  "clinical trial": "کارآزمایی بالینی",
-  diagnosis: "تشخیص",
-  treatment: "درمان",
-  prescription: "نسخه پزشکی",
-  symptom: "علامت بیماری",
+type TranslationCategory = "paragraph" | "selection";
+type TranslationBlock = { id: string; category: TranslationCategory; text: string };
+type TranslationRequest = {
+  blocks?: unknown;
+  text?: unknown;
+  sourceLang?: unknown;
+  targetLang?: unknown;
 };
 
-export async function translateRequest(body: { text?: unknown; sourceLang?: unknown; targetLang?: unknown }) {
-  const text = typeof body?.text === "string" ? body.text.trim().slice(0, 5000) : "";
+const MAX_BLOCKS = 250;
+const MAX_BATCH_CHARACTERS = 30000;
+const LANGUAGE_CODE = /^(?:auto|[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?)$/i;
+
+function normalizeRequest(body: TranslationRequest) {
   const sourceLang = typeof body?.sourceLang === "string" ? body.sourceLang : "en";
   const targetLang = typeof body?.targetLang === "string" ? body.targetLang : "fa";
-  if (!text) throw new Error("متنی برای ترجمه وجود ندارد");
-  return medicalTranslation(text, sourceLang, targetLang);
-}
+  const rawBlocks = Array.isArray(body?.blocks)
+    ? body.blocks
+    : typeof body?.text === "string"
+      ? [{ id: "selection", category: "selection", text: body.text }]
+      : [];
 
-async function medicalTranslation(text: string, sourceLang: string, targetLang: string) {
-  if (sourceLang === "en" && targetLang === "fa") {
-    let translated = text;
-    for (const [term, value] of Object.entries(MEDICAL_DICTIONARY)) {
-      translated = translated.replace(new RegExp(`\\b${term.replace(/[.*+?^${}()|[\\]\\]/g, "\\$&")}\\b`, "gi"), value);
-    }
-    if (translated !== text) return { text: translated };
+  if (!LANGUAGE_CODE.test(sourceLang) || !LANGUAGE_CODE.test(targetLang)) {
+    throw new Error("زبان مبدا یا مقصد معتبر نیست.");
+  }
+  if (!rawBlocks.length || rawBlocks.length > MAX_BLOCKS) {
+    throw new Error("تعداد بخش‌های ترجمه معتبر نیست.");
   }
 
-  const google = new URL("https://translate.googleapis.com/translate_a/single");
-  google.searchParams.set("client", "gtx");
-  google.searchParams.set("sl", sourceLang || "auto");
-  google.searchParams.set("tl", targetLang || "fa");
-  google.searchParams.set("dt", "t");
-  google.searchParams.set("q", text);
-  const response = await fetch(google);
-  if (!response.ok) throw new Error("translation provider unavailable");
-  const data = (await response.json()) as unknown;
-  if (!Array.isArray(data) || !Array.isArray(data[0])) throw new Error("invalid translation response");
-  const translated = data[0]
-    .map((chunk) => (Array.isArray(chunk) && typeof chunk[0] === "string" ? chunk[0] : ""))
+  const ids = new Set<string>();
+  const blocks = rawBlocks.map((value, index): TranslationBlock => {
+    if (!value || typeof value !== "object") throw new Error("ساختار بخش ترجمه معتبر نیست.");
+    const item = value as Record<string, unknown>;
+    const id = typeof item.id === "string" ? item.id : String(index);
+    const category = item.category === "selection" ? "selection" : "paragraph";
+    const text = typeof item.text === "string" ? item.text.trim() : "";
+    if (!id || id.length > 80 || ids.has(id) || !text) {
+      throw new Error("شناسه یا متن یکی از بخش‌های ترجمه معتبر نیست.");
+    }
+    ids.add(id);
+    return { id, category, text };
+  });
+
+  const characterCount = blocks.reduce((total, block) => total + block.text.length, 0);
+  if (characterCount > MAX_BATCH_CHARACTERS) {
+    throw new Error("متن صفحه از سقف یک درخواست ترجمه بیشتر است.");
+  }
+
+  return { blocks, sourceLang, targetLang };
+}
+
+async function requestGoogleTranslation(text: string, sourceLang: string, targetLang: string) {
+  const params = new URLSearchParams({
+    client: "gtx",
+    sl: sourceLang,
+    tl: targetLang,
+    dt: "t",
+    q: text,
+  });
+  const response = await fetch("https://translate.googleapis.com/translate_a/single", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded;charset=UTF-8" },
+    body: params,
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!response.ok) throw new Error("سرویس ترجمه گوگل در دسترس نیست.");
+
+  const payload = await response.json() as unknown[];
+  const segments = Array.isArray(payload[0]) ? payload[0] : [];
+  const textResult = segments
+    .map((segment) => (Array.isArray(segment) && typeof segment[0] === "string" ? segment[0] : ""))
     .join("")
     .trim();
-  if (!translated) throw new Error("empty translation");
-  return { text: translated, detected: typeof data[2] === "string" ? data[2] : undefined };
+  if (!textResult) throw new Error("پاسخ ترجمه گوگل خالی بود.");
+  return { text: textResult, detected: typeof payload[2] === "string" ? payload[2] : undefined };
+}
+
+export async function translateRequest(body: TranslationRequest) {
+  const { blocks, sourceLang, targetLang } = normalizeRequest(body);
+  const nonce = Math.random().toString(36).slice(2, 12).toUpperCase();
+  const markers = blocks.map((_block, index) => ({
+    start: `MORIO${nonce}BLOCKSTART${index}XQ`,
+    end: `MORIO${nonce}BLOCKEND${index}XQ`,
+  }));
+  const markedText = blocks.map((block, index) =>
+    `${markers[index].start}\n${block.text}\n${markers[index].end}`,
+  ).join("\n\n");
+
+  const result = await requestGoogleTranslation(markedText, sourceLang, targetLang);
+  let cursor = 0;
+  const translatedBlocks: TranslationBlock[] = [];
+  let markersPreserved = true;
+  for (const [index, block] of blocks.entries()) {
+    const startIndex = result.text.indexOf(markers[index].start, cursor);
+    if (startIndex < 0) {
+      markersPreserved = false;
+      break;
+    }
+    const contentStart = startIndex + markers[index].start.length;
+    const endIndex = result.text.indexOf(markers[index].end, contentStart);
+    if (endIndex < 0) {
+      markersPreserved = false;
+      break;
+    }
+    cursor = endIndex + markers[index].end.length;
+    translatedBlocks.push({ ...block, text: result.text.slice(contentStart, endIndex).trim() });
+  }
+
+  if (!markersPreserved) {
+    const markerPattern = /MORIO\w*BLOCK(?:START|END)\d+XQ/g;
+    const paragraphs = result.text
+      .replace(markerPattern, "")
+      .split(/\n\s*\n/)
+      .map((text) => text.trim())
+      .filter(Boolean);
+    if (paragraphs.length !== blocks.length) {
+      throw new Error("ترجمه دریافت شد اما دسته‌بندی بخش‌های آن کامل نیست.");
+    }
+    return {
+      blocks: blocks.map((block, index) => ({ ...block, text: paragraphs[index] })),
+      detected: result.detected,
+    };
+  }
+
+  return { blocks: translatedBlocks, detected: result.detected };
 }
 
 export default defineEventHandler(async (event) => {
   try {
-    const body = await readBody<{ text?: unknown; sourceLang?: unknown; targetLang?: unknown }>(event);
-    const text = typeof body?.text === "string" ? body.text.trim().slice(0, 5000) : "";
-    const sourceLang = typeof body?.sourceLang === "string" ? body.sourceLang : "en";
-    const targetLang = typeof body?.targetLang === "string" ? body.targetLang : "fa";
-    if (!text) {
-      setResponseStatus(event, 400);
-      return { ok: false, error: "متنی برای ترجمه وجود ندارد" };
-    }
-    const result = await medicalTranslation(text, sourceLang, targetLang);
+    const body = await readBody<TranslationRequest>(event) ?? {};
+    const result = await translateRequest(body);
     return { ok: true, ...result };
-  } catch {
+  } catch (error) {
     setResponseStatus(event, 502);
-    return { ok: false, error: "ترجمه در حال حاضر در دسترس نیست" };
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "ترجمه در حال حاضر در دسترس نیست.",
+    };
   }
 });
