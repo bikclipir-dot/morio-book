@@ -409,7 +409,6 @@ function ReaderShell() {
       const results = blocks.map((block, index) => ({
         ...block,
         translation: paragraphTranslations[index],
-        parts: undefined,
       }));
       const fullPageTranslation = paragraphTranslations.join("\n\n");
       const fullPageSource = blocks.map((block) => block.text).join("\n\n");

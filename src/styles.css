@@ -397,19 +397,28 @@
   margin-bottom: 0;
 }
 
-.translated-block {
+.translated-paragraph {
   position: absolute;
+  inset: 0;
   z-index: 3;
+  pointer-events: none;
+}
+
+.translated-line {
+  position: absolute;
   box-sizing: border-box;
+  display: flex;
+  align-items: center;
   overflow: hidden;
-  padding: 0.12em 0.28em;
+  padding: 0.08em 0.28em;
   border-radius: 0.35em;
   background: color-mix(in srgb, var(--translation-paper) 94%, var(--accent));
   color: var(--translation-ink);
-  line-height: 1.35;
+  line-height: 1;
   font-family: "Vazirmatn", sans-serif;
   white-space: nowrap;
   user-select: text;
+  pointer-events: auto;
 }
 
 .textLayer.translated-source-hidden {
