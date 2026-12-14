@@ -24,8 +24,6 @@
   --bg-elevated: #faf7f1;
   --bg-subtle: #e7e0d4;
   --fg: #1a1714;
-  --ink: #1a1714;
-  --ink-on-dark: #ece8e0;
   --muted: #6b645b;
   --subtle: #8c847a;
   --accent: #1688e8;
@@ -63,8 +61,6 @@
   --bg-elevated: #1c1a17;
   --bg-subtle: #0e0d0c;
   --fg: #ece8e0;
-  --ink: #1a1714;
-  --ink-on-dark: #ece8e0;
   --muted: #a39b90;
   --subtle: #7d766c;
   --accent: #4eb6ff;
@@ -365,13 +361,6 @@
 
 .pdf-page {
   --total-scale-factor: 1;
-  --translation-paper: #fffdf8;
-  --translation-ink: #1a1814;
-}
-
-.pdf-page.pdf-page-dark {
-  --translation-paper: #1a1814;
-  --translation-ink: #ece8e0;
 }
 
 .translated-page-overlay {
@@ -404,11 +393,14 @@
   overflow: hidden;
   padding: 0.12em 0.28em;
   border-radius: 0.35em;
-  background: color-mix(in srgb, var(--translation-paper) 94%, var(--accent));
-  color: var(--translation-ink);
+  background: color-mix(in srgb, var(--paper) 94%, var(--accent));
+  border: 0;
+  color: var(--fg);
   line-height: 1.35;
   font-family: "Vazirmatn", sans-serif;
   white-space: nowrap;
+  overflow-wrap: normal;
+  box-shadow: none;
   user-select: text;
 }
 
