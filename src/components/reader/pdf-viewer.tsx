@@ -35,6 +35,48 @@ export type TextBlock = {
   color: string;
 };
 
+function distributeTranslationAcrossLines(
+  text: string,
+  lines: NonNullable<TextBlock["parts"]>,
+) {
+  const words = text.trim().split(/\s+/u).filter(Boolean);
+  if (!lines.length) return [];
+  if (!words.length) return lines.map(() => "");
+
+  const widths = lines.map((line) => Math.max(line.rect.width, 1));
+  const result: string[] = [];
+  let wordIndex = 0;
+  let remainingWidth = widths.reduce((sum, width) => sum + width, 0);
+  let remainingCharacters = words.join(" ").length;
+
+  widths.forEach((width, lineIndex) => {
+    if (lineIndex === widths.length - 1) {
+      result.push(words.slice(wordIndex).join(" "));
+      return;
+    }
+    const targetCharacters = remainingCharacters * (width / remainingWidth);
+    const remainingLines = widths.length - lineIndex - 1;
+    const lineWords: string[] = [];
+    let lineCharacters = 0;
+
+    while (wordIndex < words.length - remainingLines) {
+      const nextWord = words[wordIndex];
+      const nextLength = nextWord.length + (lineWords.length ? 1 : 0);
+      if (lineWords.length && lineCharacters + nextLength > targetCharacters) break;
+      lineWords.push(nextWord);
+      lineCharacters += nextLength;
+      wordIndex += 1;
+      if (lineCharacters >= targetCharacters) break;
+    }
+
+    result.push(lineWords.join(" "));
+    remainingCharacters -= lineCharacters;
+    remainingWidth -= width;
+  });
+
+  return result;
+}
+
 type PdfViewerProps = {
   source: string | ArrayBuffer | null;
   page: number;
@@ -257,14 +299,18 @@ export function PdfViewer({
           .filter(Boolean),
       );
       onPageImage?.(canvas.toDataURL("image/png"), viewport.width, viewport.height, page);
-      const blocks: TextBlock[] = [];
-      let pendingLineBreak = false;
+      type PdfLine = {
+        text: string;
+        rect: OverlayRect;
+        baseline: number;
+        fontSize: number;
+        signature: string;
+        fontFamily: string;
+      };
+      const lines: PdfLine[] = [];
+
       for (const item of textContent.items) {
-        const hasText = "str" in item && typeof item.str === "string" && Boolean(item.str.trim());
-        if (!hasText) {
-          pendingLineBreak ||= "hasEOL" in item && item.hasEOL === true;
-          continue;
-        }
+        if (!("str" in item) || typeof item.str !== "string" || !item.str.trim()) continue;
         const style = textContent.styles[item.fontName];
         const [, , , scaleY, x, y] = item.transform;
         const fontSize = Math.max(8, Math.abs(scaleY));
@@ -282,59 +328,81 @@ export function PdfViewer({
         const top = Math.min(...ys);
         const right = Math.max(...xs);
         const bottom = Math.max(...ys);
-        const rect = {
-          left,
-          top,
-          width: right - left,
-          height: Math.max(bottom - top, fontSize * 1.25),
-        };
-        const signature = `${item.fontName}:${Math.round(fontSize)}:${style?.fontFamily ?? "sans-serif"}`;
-        const previous = blocks[blocks.length - 1];
-        const currentSignature = `${item.fontName}:${style?.fontFamily ?? "sans-serif"}:${Math.round(fontSize)}`;
-        const styleMatches = previous?.paragraphSignature === currentSignature;
-        const paragraphBoundary = Boolean(previous && !styleMatches && pendingLineBreak);
-        const sameParagraph = previous && !paragraphBoundary;
-        if (sameParagraph) {
-          previous.text = `${previous.text} ${item.str}`.replace(/\s+/g, " ").trim();
-          const previousRight = previous.rect.left + previous.rect.width;
-          const previousBottom = previous.rect.top + previous.rect.height;
-          const currentRight = rect.left + rect.width;
-          const currentBottom = rect.top + rect.height;
-          const mergedLeft = Math.min(previous.rect.left, rect.left);
-          const mergedTop = Math.min(previous.rect.top, rect.top);
-          previous.rect = {
+        const rect = { left, top, width: right - left, height: Math.max(bottom - top, fontSize * 1.25) };
+        const baseline = viewport.convertToViewportPoint(x, y)[1];
+        const signature = `${style?.fontFamily ?? "sans-serif"}:${Math.round(fontSize)}`;
+        const previousLine = lines.at(-1);
+        const previousRight = previousLine ? previousLine.rect.left + previousLine.rect.width : 0;
+        const sameLine = Boolean(
+          previousLine &&
+          Math.abs(previousLine.baseline - baseline) < fontSize * 0.35 &&
+          left <= previousRight + fontSize * 2.2 &&
+          right >= previousLine.rect.left - fontSize * 2.2,
+        );
+
+        if (sameLine && previousLine) {
+          const gap = left - previousRight;
+          const needsSpace = gap > fontSize * 0.18 && !/\s$/u.test(previousLine.text) && !/^\s/u.test(item.str);
+          previousLine.text = `${previousLine.text}${needsSpace ? " " : ""}${item.str.trim()}`;
+          const mergedLeft = Math.min(previousLine.rect.left, rect.left);
+          const mergedTop = Math.min(previousLine.rect.top, rect.top);
+          const mergedRight = Math.max(previousRight, right);
+          const mergedBottom = Math.max(previousLine.rect.top + previousLine.rect.height, bottom);
+          previousLine.rect = { left: mergedLeft, top: mergedTop, width: mergedRight - mergedLeft, height: mergedBottom - mergedTop };
+        } else {
+          lines.push({ text: item.str.trim(), rect, baseline, fontSize, signature, fontFamily: style?.fontFamily ?? "sans-serif" });
+        }
+      }
+
+      const blocks: TextBlock[] = [];
+      let paragraph: TextBlock | null = null;
+      let paragraphLastSignature = "";
+      let paragraphMaxRight = 0;
+      for (const line of lines) {
+        const lineRight = line.rect.left + line.rect.width;
+        const previousLine = paragraph?.parts?.at(-1);
+        const previousRect = previousLine?.rect;
+        const verticalGap = previousRect ? line.rect.top - previousRect.top : Number.POSITIVE_INFINITY;
+        const sameParagraph = Boolean(
+          paragraph && previousRect &&
+          line.signature === paragraphLastSignature &&
+          verticalGap > line.fontSize * 0.55 && verticalGap < line.fontSize * 1.9 &&
+          Math.abs(line.rect.left - previousRect.left) < line.fontSize * 4 &&
+          line.rect.left < paragraphMaxRight + line.fontSize * 1.5,
+        );
+
+        if (sameParagraph && paragraph) {
+          paragraph.text = `${paragraph.text} ${line.text}`.replace(/\s+/gu, " ").trim();
+          paragraph.parts?.push({ text: line.text, rect: line.rect, fontSize: line.fontSize });
+          const previousRight = paragraph.rect.left + paragraph.rect.width;
+          const previousBottom = paragraph.rect.top + paragraph.rect.height;
+          const mergedLeft = Math.min(paragraph.rect.left, line.rect.left);
+          const mergedTop = Math.min(paragraph.rect.top, line.rect.top);
+          paragraph.rect = {
             left: mergedLeft,
             top: mergedTop,
-            width: Math.max(previousRight, currentRight) - mergedLeft,
-            height: Math.max(previousBottom, currentBottom) - mergedTop,
+            width: Math.max(previousRight, lineRight) - mergedLeft,
+            height: Math.max(previousBottom, line.rect.top + line.rect.height) - mergedTop,
           };
-          previous.parts ??= [{ text: previous.text, rect: previous.rect }];
-          const lastPart = previous.parts.at(-1);
-          if (pendingLineBreak || !lastPart) {
-            previous.parts.push({ text: item.str.trim(), rect });
-          } else {
-            lastPart.text = `${lastPart.text} ${item.str}`.replace(/\s+/g, " ").trim();
-            const right = Math.max(lastPart.rect.left + lastPart.rect.width, rect.left + rect.width);
-            const bottom = Math.max(lastPart.rect.top + lastPart.rect.height, rect.top + rect.height);
-            const left = Math.min(lastPart.rect.left, rect.left);
-            const top = Math.min(lastPart.rect.top, rect.top);
-            lastPart.rect = { left, top, width: right - left, height: bottom - top };
-          }
+          paragraphMaxRight = Math.max(paragraphMaxRight, lineRight);
         } else {
-          blocks.push({
-            text: item.str.trim(),
-            rect,
-            parts: [{ text: item.str.trim(), rect }],
-            paragraphSignature: currentSignature,
-            fontSize,
-            fontFamily: style?.fontFamily ?? "sans-serif",
+          paragraph = {
+            text: line.text,
+            rect: line.rect,
+            parts: [{ text: line.text, rect: line.rect, fontSize: line.fontSize }],
+            paragraphSignature: line.signature,
+            fontSize: line.fontSize,
+            fontFamily: line.fontFamily,
             fontWeight: "400",
             fontStyle: "normal",
             color: "currentColor",
-          });
+          };
+          blocks.push(paragraph);
+          paragraphMaxRight = lineRight;
         }
-        pendingLineBreak = "hasEOL" in item && item.hasEOL === true;
+        paragraphLastSignature = line.signature;
       }
+
       onTextBlocksRef.current?.(blocks, page);
       textLayerDiv.innerHTML = "";
       textLayerDiv.style.width = `${viewport.width}px`;
@@ -381,14 +449,16 @@ export function PdfViewer({
     const anchor = sel.anchorNode;
     if (
       !anchor ||
-      (!textLayerRef.current?.contains(anchor) && !ocrLayerRef.current?.contains(anchor))
+      (!textLayerRef.current?.contains(anchor) &&
+        !ocrLayerRef.current?.contains(anchor) &&
+        !((anchor instanceof Element ? anchor : anchor.parentElement)?.closest(".translated-paragraph")))
     ) {
       onSelectionRef.current(null);
       return;
     }
   const selectedText = sel.toString().replace(/\s+/g, " ").trim();
   const anchorElement = anchor instanceof Element ? anchor : anchor.parentElement;
-  const translatedBlock = anchorElement?.closest<HTMLElement>(".translated-inline");
+  const translatedBlock = anchorElement?.closest<HTMLElement>(".translated-paragraph");
   const translatedText = translatedBlock?.getAttribute("aria-label")?.trim();
   const selectionMatchesTranslation = Boolean(
     translatedBlock &&
@@ -436,7 +506,9 @@ export function PdfViewer({
       const anchor = selection?.anchorNode;
       if (
         anchor &&
-        (textLayerRef.current?.contains(anchor) || ocrLayerRef.current?.contains(anchor))
+        (textLayerRef.current?.contains(anchor) ||
+          ocrLayerRef.current?.contains(anchor) ||
+          (anchor instanceof Element ? anchor : anchor.parentElement)?.closest(".translated-paragraph"))
       ) {
         scheduleSelectionCommit();
       }
@@ -525,30 +597,46 @@ export function PdfViewer({
             className={cn("textLayer", translatedBlocks?.length && "translated-source-hidden")}
           />
           {translatedBlocks?.map((block, index) => {
-            const blockWidth = Math.max(block.rect.width, 24);
-            const originalFontSize = Math.max(block.fontSize, 10);
-            const estimatedWidth = block.translation.length * originalFontSize * 0.56;
-            const fittedFontSize = estimatedWidth > blockWidth
-              ? Math.max(7, (blockWidth / Math.max(estimatedWidth, 1)) * originalFontSize)
-              : originalFontSize;
+            const lines = block.parts?.length
+              ? block.parts
+              : [{ text: block.text, rect: block.rect, fontSize: block.fontSize }];
+            const lineTranslations = distributeTranslationAcrossLines(block.translation, lines);
             return (
               <div
                 key={`${index}-${block.text.slice(0, 12)}`}
-                className="translated-block"
+                className="translated-paragraph"
                 dir="auto"
-                aria-label="Translated paragraph"
-                style={{
-                  left: block.rect.left,
-                  top: block.rect.top - fittedFontSize * 0.75,
-                  width: blockWidth,
-                  minHeight: fittedFontSize * 1.35,
-                  fontSize: fittedFontSize,
-                  fontFamily: "Vazirmatn",
-                  fontWeight: block.fontWeight,
-                  fontStyle: block.fontStyle,
-                }}
+                aria-label={block.translation}
+                data-translation={block.translation}
               >
-                {block.translation}
+                {lines.map((line, lineIndex) => {
+                  const lineText = lineTranslations[lineIndex] ?? "";
+                  const originalFontSize = Math.max(line.fontSize ?? block.fontSize, 8);
+                  const usableWidth = Math.max(line.rect.width - originalFontSize * 0.56, 1);
+                  const fittedFontSize = Math.max(
+                    7,
+                    Math.min(originalFontSize, usableWidth / Math.max(lineText.length * 0.56, 1)),
+                  );
+                  return (
+                    <div
+                      key={`${lineIndex}-${line.text.slice(0, 12)}`}
+                      className="translated-line"
+                      dir="auto"
+                      style={{
+                        left: line.rect.left,
+                        top: line.rect.top,
+                        width: Math.max(line.rect.width, 1),
+                        height: Math.max(line.rect.height, originalFontSize * 1.1),
+                        fontSize: fittedFontSize,
+                        fontFamily: "Vazirmatn",
+                        fontWeight: block.fontWeight,
+                        fontStyle: block.fontStyle,
+                      }}
+                    >
+                      {lineText}
+                    </div>
+                  );
+                })}
               </div>
             );
           })}
