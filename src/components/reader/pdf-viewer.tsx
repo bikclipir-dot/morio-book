@@ -50,6 +50,7 @@ type PdfViewerProps = {
   onTextBlocks?: (blocks: TextBlock[], pageNumber: number) => void;
   translatedBlocks?: Array<TextBlock & { translation: string }> | null;
   ocrBlocks?: TextBlock[];
+  ocrRunning?: boolean;
   className?: string;
 };
 
@@ -68,6 +69,7 @@ export function PdfViewer({
   onTextBlocks,
   translatedBlocks,
   ocrBlocks = [],
+  ocrRunning = false,
   className,
 }: PdfViewerProps) {
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -605,6 +607,15 @@ export function PdfViewer({
           {status === "error" ? (
             <div className="absolute inset-0 z-10 flex items-center justify-center bg-paper p-6 text-center text-sm text-muted">
               {error}
+            </div>
+          ) : null}
+          {ocrRunning ? (
+            <div className="absolute inset-0 z-20 flex items-center justify-center bg-bg/65 p-4 backdrop-blur-[2px]" role="status" aria-live="polite" aria-label="در حال تشخیص متن صفحه">
+              <div className="flex w-full max-w-xs flex-col items-center gap-3 rounded-xl border border-border bg-bg/95 px-5 py-4 text-center shadow-lg">
+                <span className="size-6 animate-spin rounded-full border-2 border-primary border-t-transparent" aria-hidden="true" />
+                <span className="text-sm font-medium text-fg">در حال تشخیص متن صفحه…</span>
+                <span className="h-1 w-full animate-pulse rounded-full bg-primary/70" aria-hidden="true" />
+              </div>
             </div>
           ) : null}
           </div>

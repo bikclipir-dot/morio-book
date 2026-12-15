@@ -20,9 +20,19 @@ OFFLINE_LANGUAGE_NAMES = [
 ]
 
 
+def clean_unicode(value):
+    if isinstance(value, str):
+        return "".join(character for character in value if not 0xD800 <= ord(character) <= 0xDFFF)
+    if isinstance(value, list):
+        return [clean_unicode(item) for item in value]
+    if isinstance(value, dict):
+        return {clean_unicode(key): clean_unicode(item) for key, item in value.items()}
+    return value
+
+
 def emit(payload):
     output = protocol_stdout or sys.stdout
-    output.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    output.write(json.dumps(clean_unicode(payload), ensure_ascii=False) + "\n")
     output.flush()
 
 
@@ -77,6 +87,7 @@ def main():
                 source = params.get("sourceLang")
                 if not isinstance(text, str) or not text.strip():
                     raise ValueError("متن برای ترجمه معتبر نیست.")
+                text = clean_unicode(text)
                 if not isinstance(target, str) or not target.strip():
                     raise ValueError("زبان مقصد برای ترجمه معتبر نیست.")
                 if source is not None and not isinstance(source, str):
