@@ -1,5 +1,5 @@
 offline-translate
-easyocr
+liteparse>=2.23.3,<3
 numpy
 onnxruntime
 Pillow
