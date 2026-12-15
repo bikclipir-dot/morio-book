@@ -86,7 +86,7 @@ export function SpeechSettings() {
       {desktop ? (
         <div className="space-y-2 rounded-xl bg-bg px-3 py-3 shadow-[var(--shadow-border)]">
           <label htmlFor="speech-language-model" className="block text-sm font-medium">مدل گفتار آفلاین</label>
-          <p className="text-xs leading-relaxed text-subtle">برای فارسی مدل پریسا (tiny-ava) و برای زبان‌های دیگر مدل Piper با کیفیت medium استفاده می‌شود.</p>
+          <p className="text-xs leading-relaxed text-subtle">برای فارسی، اگر مدل Piper در دسترس باشد از آن استفاده می‌شود؛ در غیر این صورت مدل پریسا (tiny-ava) فعال خواهد بود.</p>
           <div className="flex items-center gap-2">
             <select
               id="speech-language-model"

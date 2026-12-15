@@ -13,6 +13,14 @@ const MAX_BLOCKS = 250;
 const MAX_BATCH_CHARACTERS = 30000;
 const LANGUAGE_CODE = /^(?:auto|[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?)$/i;
 
+function normalizePersianUnicode(text: string) {
+  return text
+    .normalize("NFKC")
+    .replace(/[يى]/g, "ی")
+    .replace(/ك/g, "ک")
+    .replace(/ـ/g, "");
+}
+
 function normalizeRequest(body: TranslationRequest) {
   const sourceLang = typeof body?.sourceLang === "string" ? body.sourceLang : "en";
   const targetLang = typeof body?.targetLang === "string" ? body.targetLang : "fa";
@@ -35,7 +43,7 @@ function normalizeRequest(body: TranslationRequest) {
     const item = value as Record<string, unknown>;
     const id = typeof item.id === "string" ? item.id : String(index);
     const category = item.category === "selection" ? "selection" : "paragraph";
-    const text = typeof item.text === "string" ? item.text.trim() : "";
+    const text = typeof item.text === "string" ? normalizePersianUnicode(item.text).trim() : "";
     if (!id || id.length > 80 || ids.has(id) || !text) {
       throw new Error("شناسه یا متن یکی از بخش‌های ترجمه معتبر نیست.");
     }

@@ -30,6 +30,10 @@ def clean_unicode(value):
     return value
 
 
+def normalize_persian_unicode(text):
+    return unicodedata.normalize("NFKC", text).translate(str.maketrans({"ي": "ی", "ى": "ی", "ك": "ک", "ـ": ""}))
+
+
 def emit(payload):
     output = protocol_stdout or sys.stdout
     output.write(json.dumps(clean_unicode(payload), ensure_ascii=False) + "\n")
@@ -92,7 +96,7 @@ def main():
                     raise ValueError("زبان مقصد برای ترجمه معتبر نیست.")
                 if source is not None and not isinstance(source, str):
                     raise ValueError("زبان مبدا برای ترجمه معتبر نیست.")
-                text = unicodedata.normalize("NFC", text).strip()
+                text = normalize_persian_unicode(text).strip()
                 target = target.strip()
                 source = source.strip().lower() if source else "auto"
                 source_code = None if source in ("", "auto") else source
