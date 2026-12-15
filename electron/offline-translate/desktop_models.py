@@ -5,6 +5,7 @@ import re
 import urllib.parse
 from pathlib import PurePosixPath
 import urllib.request
+import unicodedata
 import wave
 from pathlib import Path
 
@@ -91,7 +92,7 @@ def _model_catalog(models_root):
             continue
         language = voice.get("language") or {}
         family = str(language.get("family") or language.get("code", "").split("_")[0]).lower()
-        if not family or family == "fa":
+        if not family:
             continue
         model_files = voice.get("files") or {}
         model_entry = next(((name, meta) for name, meta in model_files.items() if name.endswith(".onnx")), None)
@@ -125,7 +126,8 @@ def speech_languages(models_root):
     output = []
     tiny_root = root / "tiny-ava"
     tiny_ready = all((tiny_root / name).is_file() for name in TINY_ASSETS)
-    output.append({"code": "fa", "label": "فارسی · پریسا", "modelKey": "tiny-ava-v2", "installed": tiny_ready, "downloadSize": 48_000_000, "engine": "tiny-ava"})
+    if "fa" not in piper:
+        output.append({"code": "fa", "label": "فارسی · پریسا", "modelKey": "tiny-ava-v2", "installed": tiny_ready, "downloadSize": 48_000_000, "engine": "tiny-ava"})
     for code, voice in sorted(piper.items(), key=lambda item: item[1]["label"].casefold()):
         voice_root = root / "piper" / voice["modelKey"]
         installed = (voice_root / Path(voice["modelPath"]).name).is_file() and (voice_root / Path(voice["configPath"]).name).is_file()
@@ -137,12 +139,17 @@ def download_speech_model(language, models_root, progress=None):
     if not isinstance(language, str) or not re.fullmatch(r"[a-z]{2,3}", language):
         raise ValueError("کد زبان گفتار معتبر نیست.")
     root = Path(models_root)
-    if language == "fa":
+    try:
+        voice = _model_catalog(root).get(language)
+    except Exception:
+        if language != "fa":
+            raise
+        voice = None
+    if not voice and language == "fa":
         target = root / "tiny-ava"
         total = sum(_download(url, target / name, progress=progress, language=language) for name, url in TINY_ASSETS.items())
         (target / "ATTRIBUTION.txt").write_text("Powered by tiny-ava (Mehdi Allahyari / OncillaAI) — https://huggingface.co/mehdi-hf/tiny-ava — model weights CC BY 4.0.\n", encoding="utf-8")
         return {"installed": True, "language": language, "downloadSize": total}
-    voice = _model_catalog(root).get(language)
     if not voice:
         raise ValueError("برای این زبان مدل Piper با کیفیت medium موجود نیست.")
     voice_root = root / "piper" / voice["modelKey"]
@@ -414,6 +421,7 @@ def synthesize_speech(text, language, speed, models_root):
     if not isinstance(text, str):
         raise ValueError("متن گفتار باید بین ۱ تا ۱۲۰۰۰ نویسه باشد.")
     text = "".join(character for character in text if not 0xD800 <= ord(character) <= 0xDFFF)
+    text = unicodedata.normalize("NFKC", text).translate(_CHAR_MAP)
     if not text.strip() or len(text) > 12000:
         raise ValueError("متن گفتار باید بین ۱ تا ۱۲۰۰۰ نویسه باشد.")
     if not isinstance(language, str) or not re.fullmatch(r"[a-z]{2,3}", language):
@@ -422,19 +430,14 @@ def synthesize_speech(text, language, speed, models_root):
     if not 0.5 <= speed <= 2.0:
         raise ValueError("سرعت گفتار باید بین ۰٫۵ تا ۲ باشد.")
     root = Path(models_root)
-    if language == "fa":
-        model_root = root / "tiny-ava"
-        if not all((model_root / name).is_file() for name in TINY_ASSETS):
-            raise ValueError("ابتدا مدل گفتار فارسی پریسا را از تنظیمات دانلود کنید.")
-        global _tiny_ava
-        if _tiny_ava is None:
-            _tiny_ava = TinyAva(model_root)
-        audio = _tiny_ava.synthesize(text, speed)
-    else:
-        from piper_tts import PiperVoice, SynthesisConfig
+    try:
         voice = _model_catalog(root).get(language)
-        if not voice:
-            raise ValueError("برای این زبان مدل Piper با کیفیت medium موجود نیست.")
+    except Exception:
+        if language != "fa":
+            raise
+        voice = None
+    if voice:
+        from piper_tts import PiperVoice, SynthesisConfig
         voice_root = root / "piper" / voice["modelKey"]
         model_path = voice_root / Path(voice["modelPath"]).name
         config_path = voice_root / Path(voice["configPath"]).name
@@ -445,6 +448,16 @@ def synthesize_speech(text, language, speed, models_root):
         with wave.open(stream, "wb") as wav_output:
             piper_voice.synthesize_wav(text, wav_output, syn_config=SynthesisConfig(length_scale=1.0 / speed, sentence_silence=0.12))
         audio = stream.getvalue()
+    elif language == "fa":
+        model_root = root / "tiny-ava"
+        if not all((model_root / name).is_file() for name in TINY_ASSETS):
+            raise ValueError("ابتدا مدل گفتار فارسی را از تنظیمات دانلود کنید.")
+        global _tiny_ava
+        if _tiny_ava is None:
+            _tiny_ava = TinyAva(model_root)
+        audio = _tiny_ava.synthesize(text, speed)
+    else:
+        raise ValueError("برای این زبان مدل Piper با کیفیت medium موجود نیست.")
     if len(audio) > 64_000_000:
         raise ValueError("خروجی گفتار بیش از حد طولانی است؛ متن را به بخش‌های کوتاه‌تر تقسیم کنید.")
     return {"audioBase64": base64.b64encode(audio).decode("ascii"), "mimeType": "audio/wav"}

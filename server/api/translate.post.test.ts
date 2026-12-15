@@ -78,6 +78,31 @@ test("recovers ordered paragraphs if Google strips marker tokens", async () => {
   }
 });
 
+test("normalizes Persian presentation forms before sending the source text", async () => {
+  const originalFetch = globalThis.fetch;
+  let submittedText = "";
+  globalThis.fetch = async (_input, init) => {
+    submittedText = new URLSearchParams(init?.body as URLSearchParams).get("q") ?? "";
+    return new Response(JSON.stringify([[[submittedText]], null, "fa"]), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+
+  try {
+    await translateRequest({
+      sourceLang: "fa",
+      targetLang: "en",
+      blocks: [{ id: "persian-source", category: "selection", text: "ﺳﺎﻣﺎﻧﻪ ﺑﯿﻤﻪ ﺯﺍﺋﺮ" }],
+    });
+
+    assert.match(submittedText, /سامانه بیمه زائر/);
+    assert.doesNotMatch(submittedText, /[\uFB50-\uFDFF\uFE70-\uFEFF]/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("rejects duplicate block ids before contacting Google", async () => {
   const originalFetch = globalThis.fetch;
   let requestCount = 0;
