@@ -2,7 +2,7 @@ import initWasm, { LiteParse, OcriaNano } from "@llamaindex/liteparse-wasm";
 import wasmUrl from "@llamaindex/liteparse-wasm/liteparse_wasm_bg.wasm?url";
 
 // Tune the OCR overlay here: a font-size multiplier and a page-coordinate pixel offset.
-export const OCR_FONT_SIZE_RATIO = 0.88;
+export const OCR_FONT_SIZE_RATIO = 0.8;
 export const OCR_TOP_OFFSET_PX = 0;
 
 let modelPromise: Promise<OcriaNano> | null = null;
