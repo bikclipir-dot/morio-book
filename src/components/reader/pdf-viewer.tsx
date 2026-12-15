@@ -563,16 +563,16 @@ export function PdfViewer({
                   const lineText = line.text.trim();
                   const lineWidth = Math.max(line.rect.width, 1);
                   const lineHeight = Math.max(line.rect.height, 1);
-                  const estimatedTextWidth = lineText.length * 0.56 + 0.56;
+                  const estimatedTextWidth = lineText.length * 0.6;
                   const fittedFontSize = Math.max(
                     4,
-                    Math.min(lineWidth / estimatedTextWidth, lineHeight / 1.6),
+                    Math.min(lineWidth / estimatedTextWidth),
                   );
                   return (
                     <span
                       key={`${block.paragraphSignature ?? blockIndex}-${lineIndex}`}
                       dir="auto"
-                      className={cn("translated-block ocr-text-block", translatedBlocks?.length && "ocr-text-transparent")}
+                      className={cn("ocr-text-block", translatedBlocks?.length && "ocr-text-transparent")}
                       aria-label={lineText}
                       style={{
                         left: line.rect.left,
@@ -580,7 +580,7 @@ export function PdfViewer({
                         width: lineWidth,
                         height: lineHeight,
                         fontSize: fittedFontSize,
-                        lineHeight: 1.2,
+                        lineHeight: lineHeight+"px",
                         whiteSpace: "pre",
                         cursor: "text",
                       }}
