@@ -44,6 +44,7 @@ import { recognizePageImage } from "@/lib/offline-ocr";
 import { isDesktopApp } from "@/lib/desktop-translation";
 import { cn } from "@/lib/utils";
 import { SpeechPlayer } from "./speech-player";
+import { OcrProgressAnimation } from "./ocr-progress-animation";
 import { OfflineTranslationSettings } from "./offline-translation-settings";
 import { SpeechSettings } from "./speech-settings";
 import {
@@ -670,13 +671,13 @@ function ReaderShell() {
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label={ocrRunning ? "Detecting paragraph layout" : "Group text by paragraph layout"}
+            aria-label={ocrRunning ? "ocr" : "Group text by paragraph layout"}
             aria-busy={ocrRunning}
-            title={ocrRunning ? "Detecting paragraph layout" : "Group text by paragraph layout"}
+            title={ocrRunning ? "ocr" : "Group text by paragraph layout"}
             disabled={ocrRunning || !pageImage || pageImagePage !== page}
             onClick={() => void runPageOcr()}
           >
-            {ocrRunning ? <LoaderCircle className="size-4 animate-spin" /> : <ScanText className="size-4" />}
+            {ocrRunning ? <OcrProgressAnimation /> : <ScanText className="size-4" />}
           </Button>
           <Button
             variant="ghost"
@@ -745,7 +746,7 @@ function ReaderShell() {
       </div>
       <div className="reader-mobile-dock fixed inset-x-2 bottom-2 z-40 flex items-center gap-1 rounded-2xl border border-white/15 bg-[var(--header)]/90 p-1.5 text-white shadow-[var(--shadow-float)] backdrop-blur-2xl sm:hidden" dir="ltr">
 
-        <Button className="min-w-0 flex-1" variant="ghost" size="icon-sm" aria-label={ocrRunning ? "Detecting paragraph layout" : "Group text by paragraph layout"} aria-busy={ocrRunning} title={ocrRunning ? "Detecting paragraph layout" : "Group text by paragraph layout"} disabled={ocrRunning || !pageImage || pageImagePage !== page} onClick={() => void runPageOcr()}>{ocrRunning ? <LoaderCircle className="size-4 animate-spin" /> : <ScanText className="size-4" />}</Button>
+        <Button className="min-w-0 flex-1" variant="ghost" size="icon-sm" aria-label={ocrRunning ? "ocr" : "Group text by paragraph layout"} aria-busy={ocrRunning} title={ocrRunning ? "ocr" : "Group text by paragraph layout"} disabled={ocrRunning || !pageImage || pageImagePage !== page} onClick={() => void runPageOcr()}>{ocrRunning ? <OcrProgressAnimation /> : <ScanText className="size-4" />}</Button>
   <Button className="min-w-0 flex-1" variant="ghost" size="icon-sm" aria-label={translatedBlocks ? "Restore original" : "Translate page"} disabled={pageTranslating || (!translatedBlocks && !pageBlocks.length)} onClick={() => void translateWholePage()}>{pageTranslating ? <LoaderCircle className="size-4 animate-spin" /> : translatedPageText ? <RotateCcw className="size-4" /> : <Languages className="size-4" />}</Button>
         <Button className="min-w-0 flex-1" variant="ghost" size="icon-sm" aria-label="Read whole page" disabled={loading || !(translatedPageText?.trim() || pageBlocks.length || pageText.trim())} onClick={() => speakText((translatedPageText && translatedPageText.trim()) || pageBlocks.map((block) => block.text).join("\\n\\n") || pageText, "Whole page", translatedPageText ? targetLang : sourceLang)}><Volume2 className="size-4" /></Button>
         <Button className="min-w-0 flex-1" variant="ghost" size="icon-sm" aria-label="Open another PDF" onClick={() => fileRef.current?.click()}><FileUp className="size-4" /></Button>
