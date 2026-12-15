@@ -539,7 +539,7 @@ export function PdfViewer({
                 aria-label="Translated paragraph"
                 style={{
                   left: block.rect.left,
-                  top: block.rect.top - fittedFontSize * 0.75,
+                  top: block.rect.top,
                   width: blockWidth,
                   minHeight: fittedFontSize * 1.35,
                   fontSize: fittedFontSize,

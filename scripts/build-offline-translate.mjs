@@ -34,5 +34,11 @@ run([
   "--distpath", distDir,
   "--workpath", workDir,
   "--specpath", helperDir,
+  "--collect-all", "easyocr",
+  "--collect-all", "torch",
+  "--collect-all", "torchvision",
+  "--collect-all", "onnxruntime",
+  "--collect-all", "piper_tts",
+  "--collect-all", "PIL",
   path.join(helperDir, "helper.py"),
 ], bundledPython);

@@ -1,2 +1,7 @@
 offline-translate
+easyocr
+numpy
+onnxruntime
+Pillow
+piper-tts
 pyinstaller

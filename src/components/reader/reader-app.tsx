@@ -45,6 +45,7 @@ import { isDesktopApp } from "@/lib/desktop-translation";
 import { cn } from "@/lib/utils";
 import { SpeechPlayer } from "./speech-player";
 import { OfflineTranslationSettings } from "./offline-translation-settings";
+import { SpeechSettings } from "./speech-settings";
 import {
   PdfViewer,
   type PdfBookmark,
@@ -454,7 +455,13 @@ function ReaderShell() {
     setOcrRunning(true);
     setError(null);
     try {
-      const result = await recognizePageImage(pageImage, pageImageSize.width, pageImageSize.height);
+      let result: Awaited<ReturnType<typeof recognizePageImage>>;
+      if (isDesktopApp()) {
+        if (!window.electronAPI?.recognizeText) throw new Error("موتور OCR پایتون در نسخهٔ دسکتاپ آماده نیست.");
+        result = await window.electronAPI.recognizeText(pageImage, pageImageSize.width, pageImageSize.height);
+      } else {
+        result = await recognizePageImage(pageImage, pageImageSize.width, pageImageSize.height);
+      }
       if (activePageRef.current !== requestedPage) return;
       if (!result.items.length) throw new Error("No readable text was found on this page.");
       const blocks: TextBlock[] = result.items.map((item, index) => {
@@ -1117,6 +1124,7 @@ function SettingsDialog({
             </section>
 
             <OfflineTranslationSettings />
+            <SpeechSettings />
 
             <section className="space-y-3">
               <div className="space-y-3">

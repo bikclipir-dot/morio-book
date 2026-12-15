@@ -3,22 +3,7 @@ const { spawn } = require("node:child_process");
 const readline = require("node:readline");
 const path = require("node:path");
 const { startServer } = require("./server.cjs");
-const { createWorker } = require("tesseract.js");
-const engData = require("@tesseract.js-data/eng");
-const fasData = require("@tesseract.js-data/fas");
 const fs = require("node:fs");
-
-let ocrWorkerPromise;
-async function getOcrWorker() {
-  const dataDir = path.join(app.getPath("userData"), "ocr-data");
-  fs.mkdirSync(dataDir, { recursive: true });
-  for (const [source, name] of [[engData.langPath, "eng"], [fasData.langPath, "fas"]]) {
-    const target = path.join(dataDir, `${name}.traineddata.gz`);
-    if (!fs.existsSync(target)) fs.copyFileSync(path.join(source, `${name}.traineddata.gz`), target);
-  }
-  ocrWorkerPromise ??= createWorker("eng+fas", 1, { langPath: dataDir, gzip: true, cachePath: path.join(app.getPath("userData"), "ocr-cache") });
-  return ocrWorkerPromise;
-}
 
 app.commandLine.appendSwitch("enable-features", "CSSBackdropFilter");
 
@@ -59,8 +44,9 @@ function startOfflineHelper() {
       return;
     }
     if (message.event === "progress") {
+      const channel = message.category === "speech" ? "speech:download-progress" : "translation:offline-progress";
       for (const window of BrowserWindow.getAllWindows()) {
-        window.webContents.send("translation:offline-progress", {
+        window.webContents.send(channel, {
           language: message.language,
           downloaded: message.downloaded,
           total: message.total,
@@ -130,11 +116,29 @@ ipcMain.handle("translation:offline-translate", (_event, input) => {
   });
 });
 
-ipcMain.handle("ocr:recognize", async (_event, imageDataUrl) => {
-  if (typeof imageDataUrl !== "string" || !imageDataUrl.startsWith("data:image/")) throw new Error("Invalid OCR image");
-  const worker = await getOcrWorker();
-  const { data } = await worker.recognize(imageDataUrl);
-  return data.text.trim();
+ipcMain.handle("ocr:recognize", (_event, imageDataUrl, pageWidth, pageHeight) => {
+  if (typeof imageDataUrl !== "string" || imageDataUrl.length > 26_700_000 || !/^data:image\/(?:png|jpeg);base64,/.test(imageDataUrl)) {
+    throw new Error("تصویر OCR معتبر نیست یا بیش از حد بزرگ است.");
+  }
+  if (![pageWidth, pageHeight].every((value) => Number.isFinite(value) && value > 0 && value <= 20_000)) {
+    throw new Error("اندازهٔ صفحه برای OCR معتبر نیست.");
+  }
+  return requestOfflineTranslator("ocr", { imageDataUrl, pageWidth, pageHeight });
+});
+
+ipcMain.handle("speech:languages", () => requestOfflineTranslator("speech-languages"));
+ipcMain.handle("speech:download", (_event, language) => {
+  if (!isLanguageCode(language) || language.length > 3) throw new Error("زبان انتخاب‌شده معتبر نیست.");
+  return requestOfflineTranslator("speech-download", { language });
+});
+ipcMain.handle("speech:synthesize", (_event, input) => {
+  if (!input || typeof input.text !== "string" || !input.text.trim() || input.text.length > 12_000) {
+    throw new Error("متن برای تبدیل به گفتار معتبر نیست.");
+  }
+  if (!isLanguageCode(input.language) || input.language.length > 3) throw new Error("زبان گفتار معتبر نیست.");
+  const speed = Number(input.speed);
+  if (!Number.isFinite(speed) || speed < 0.5 || speed > 2) throw new Error("سرعت گفتار باید بین ۰٫۵ تا ۲ باشد.");
+  return requestOfflineTranslator("speech-synthesize", { text: input.text, language: input.language, speed });
 });
 
 ipcMain.handle("window:minimize", (event) => {
