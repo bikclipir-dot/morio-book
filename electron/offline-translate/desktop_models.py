@@ -118,7 +118,10 @@ def _model_catalog(models_root):
 
 def speech_languages(models_root):
     root = Path(models_root)
-    piper = _model_catalog(root)
+    try:
+        piper = _model_catalog(root)
+    except Exception:
+        piper = {}
     output = []
     tiny_root = root / "tiny-ava"
     tiny_ready = all((tiny_root / name).is_file() for name in TINY_ASSETS)

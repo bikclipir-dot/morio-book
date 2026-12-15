@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Check, Download, LoaderCircle } from "lucide-react";
 import { useSettings } from "@/lib/store";
 import { isDesktopApp, type OfflineDownloadProgress, type OfflineLanguage } from "@/lib/desktop-translation";
+import { LOCAL_OFFLINE_LANGUAGES, mergeOfflineLanguages } from "@/lib/desktop-language-catalog";
 
 function formatSize(bytes: number) {
   return `${Math.max(1, Math.round(bytes / 1_000_000))} MB`;
@@ -13,7 +14,8 @@ export function OfflineTranslationSettings() {
   const sourceLang = useSettings((state) => state.sourceLang);
   const targetLang = useSettings((state) => state.targetLang);
   const [packLanguage, setPackLanguage] = useState(targetLang);
-  const [languages, setLanguages] = useState<OfflineLanguage[]>([]);
+  const [languages, setLanguages] = useState<OfflineLanguage[]>(LOCAL_OFFLINE_LANGUAGES);
+  const [languagesLoaded, setLanguagesLoaded] = useState(false);
   const [loadingLanguages, setLoadingLanguages] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [progress, setProgress] = useState<OfflineDownloadProgress | null>(null);
@@ -34,8 +36,9 @@ export function OfflineTranslationSettings() {
     setLoadingLanguages(true);
     setError(null);
     try {
-      const catalog = await window.electronAPI.getOfflineLanguages();
+      const catalog = mergeOfflineLanguages(await window.electronAPI.getOfflineLanguages());
       setLanguages(catalog);
+      setLanguagesLoaded(true);
       if (!catalog.some((language) => language.code === packLanguage && language.supported)) {
         const fallback = catalog.find((language) => language.code === targetLang && language.supported)
           ?? catalog.find((language) => language.code === "fa" && language.supported)
@@ -51,7 +54,7 @@ export function OfflineTranslationSettings() {
 
   async function selectOfflineEngine() {
     setEngine("offline");
-    if (desktop) await loadLanguages();
+    if (desktop && !languagesLoaded) await loadLanguages();
   }
 
   async function downloadSelectedLanguage() {
@@ -101,7 +104,7 @@ export function OfflineTranslationSettings() {
             <select
               id="offline-translation-language"
               value={packLanguage}
-              onFocus={() => void (languages.length ? Promise.resolve() : loadLanguages())}
+              onFocus={() => { if (!languagesLoaded) void loadLanguages(); }}
               onChange={(event) => setPackLanguage(event.target.value)}
               disabled={loadingLanguages || !languages.length}
               className="h-10 min-w-0 flex-1 rounded-lg border border-border bg-elevated px-3 text-sm text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent"
