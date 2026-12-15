@@ -15,6 +15,9 @@
   font-style: normal;
   font-weight: 700;
   font-display: swap;
+}@font-face {
+  font-family: "roboto";
+  src: url("/standard_fonts/RobotoMono-VariableFont_wght.ttf") format("truetype");
 }
 
 @custom-variant dark (&:where(.dark, .dark *));
@@ -403,7 +406,6 @@
   box-sizing: border-box;
   overflow: hidden;
   padding: 0.12em 0.28em;
-  border-radius: 0.35em;
   background: color-mix(in srgb, var(--translation-paper) 94%, var(--accent));
   color: var(--translation-ink);
   line-height: 1.35;
@@ -414,6 +416,12 @@
 
 .ocr-text-block {
   z-index: 2;
+  box-sizing: border-box;
+  padding: 0;
+  position: absolute;
+  font-family: roboto;
+  font-weight: 600;
+  color: #00000000;
 }
 
 .ocr-text-transparent {
