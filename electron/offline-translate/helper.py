@@ -1,6 +1,7 @@
 import argparse
 import json
 import sys
+import unicodedata
 from contextlib import redirect_stdout
 from pathlib import Path
 
@@ -8,6 +9,15 @@ protocol_stdout = None
 
 from offline_translate import Translator
 from desktop_models import download_speech_model, recognize_image, speech_languages, synthesize_speech
+
+
+OFFLINE_LANGUAGE_NAMES = [
+    ("en", "انگلیسی"), ("fa", "فارسی"), ("ar", "عربی"), ("tr", "ترکی"),
+    ("fr", "فرانسوی"), ("de", "آلمانی"), ("es", "اسپانیایی"), ("ru", "روسی"),
+    ("zh", "چینی"), ("ja", "ژاپنی"), ("ko", "کره‌ای"), ("it", "ایتالیایی"),
+    ("pt", "پرتغالی"), ("hi", "هندی"), ("ur", "اردو"), ("ku", "کردی"),
+    ("az", "آذربایجانی"), ("nl", "هلندی"), ("pl", "لهستانی"),
+]
 
 
 def emit(payload):
@@ -37,16 +47,20 @@ def main():
             params = request.get("params") or {}
 
             if method == "languages":
+                try:
+                    installed = set(translator.installed_languages())
+                except Exception:
+                    installed = set()
                 languages = [
                     {
-                        "code": language.code,
-                        "name": language.name,
-                        "installed": language.installed,
-                        "downloadSize": language.download_size,
-                        "supported": language.supported,
-                        "builtin": language.builtin,
+                        "code": code,
+                        "name": name,
+                        "installed": code == "en" or code in installed,
+                        "downloadSize": 0 if code == "en" else 50_000_000,
+                        "supported": code != "ku",
+                        "builtin": code == "en",
                     }
-                    for language in translator.languages()
+                    for code, name in OFFLINE_LANGUAGE_NAMES
                 ]
                 emit({"id": request_id, "result": languages})
             elif method == "download":
@@ -61,7 +75,22 @@ def main():
                 text = params.get("text")
                 target = params.get("targetLang")
                 source = params.get("sourceLang")
-                result = translator.translate(text, target=target, source=None if source == "auto" else source)
+                if not isinstance(text, str) or not text.strip():
+                    raise ValueError("متن برای ترجمه معتبر نیست.")
+                if not isinstance(target, str) or not target.strip():
+                    raise ValueError("زبان مقصد برای ترجمه معتبر نیست.")
+                if source is not None and not isinstance(source, str):
+                    raise ValueError("زبان مبدا برای ترجمه معتبر نیست.")
+                text = unicodedata.normalize("NFC", text).strip()
+                target = target.strip()
+                source = source.strip().lower() if source else "auto"
+                source_code = None if source in ("", "auto") else source
+                try:
+                    result = translator.translate(text, target=target, source=source_code)
+                except Exception as error:
+                    if source_code != "fa" or "Unable to cast Python instance" not in str(error):
+                        raise
+                    result = translator.translate(text, target=target)
                 emit({"id": request_id, "result": {"text": result.text, "source": result.source, "target": result.target}})
             elif method == "ocr":
                 with redirect_stdout(sys.stderr):

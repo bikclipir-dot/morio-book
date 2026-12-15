@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Check, Download, LoaderCircle } from "lucide-react";
 import { useSettings } from "@/lib/store";
 import { isDesktopApp, type OfflineDownloadProgress, type SpeechLanguage } from "@/lib/desktop-translation";
+import { LOCAL_SPEECH_LANGUAGES, mergeSpeechLanguages } from "@/lib/desktop-language-catalog";
 
 function formatSize(bytes: number) {
   return `${Math.max(1, Math.round(bytes / 1_000_000))} MB`;
@@ -13,7 +14,8 @@ export function SpeechSettings() {
   const setSpeechRate = useSettings((state) => state.setSpeechRate);
   const targetLang = useSettings((state) => state.targetLang);
   const [language, setLanguage] = useState(targetLang.slice(0, 2));
-  const [languages, setLanguages] = useState<SpeechLanguage[]>([]);
+  const [languages, setLanguages] = useState<SpeechLanguage[]>(LOCAL_SPEECH_LANGUAGES);
+  const [languagesLoaded, setLanguagesLoaded] = useState(false);
   const [loadingLanguages, setLoadingLanguages] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -25,8 +27,9 @@ export function SpeechSettings() {
     setLoadingLanguages(true);
     setError(null);
     try {
-      const catalog = await window.electronAPI.getSpeechLanguages();
+      const catalog = mergeSpeechLanguages(await window.electronAPI.getSpeechLanguages());
       setLanguages(catalog);
+      setLanguagesLoaded(true);
       if (!catalog.some((entry) => entry.code === language)) {
         const fallback = catalog.find((entry) => entry.code === targetLang.slice(0, 2)) ?? catalog[0];
         if (fallback) setLanguage(fallback.code);
@@ -44,7 +47,7 @@ export function SpeechSettings() {
     setError(null);
     try {
       await window.electronAPI.downloadSpeechModel(selectedLanguage.code);
-      const catalog = await window.electronAPI.getSpeechLanguages();
+      const catalog = mergeSpeechLanguages(await window.electronAPI.getSpeechLanguages());
       setLanguages(catalog);
     } catch (downloadError) {
       setError(downloadError instanceof Error ? downloadError.message : "دانلود مدل گفتار انجام نشد.");
@@ -89,7 +92,7 @@ export function SpeechSettings() {
               id="speech-language-model"
               value={language}
               onChange={(event) => setLanguage(event.target.value)}
-              onFocus={() => { if (!languages.length) void loadLanguages(); }}
+              onFocus={() => { if (!languagesLoaded) void loadLanguages(); }}
               disabled={loadingLanguages || downloading}
               className="h-10 min-w-0 flex-1 rounded-lg border border-border bg-elevated px-3 text-sm text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
