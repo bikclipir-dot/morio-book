@@ -13,15 +13,6 @@ export type OfflineDownloadProgress = {
   total: number;
 };
 
-export type SpeechLanguage = {
-  code: string;
-  label: string;
-  modelKey: string;
-  installed: boolean;
-  downloadSize: number;
-  engine: "tiny-ava" | "piper";
-};
-
 export type OcrResult = {
   text: string;
   items: Array<{
@@ -40,10 +31,6 @@ declare global {
     morioDesktop?: { isDesktop?: boolean };
     electronAPI?: {
       recognizeText: (imageDataUrl: string, pageWidth: number, pageHeight: number) => Promise<OcrResult>;
-      getSpeechLanguages: () => Promise<SpeechLanguage[]>;
-      downloadSpeechModel: (language: string) => Promise<{ installed: boolean; language: string }>;
-      synthesizeSpeech: (input: { text: string; language: string; speed: number }) => Promise<{ audioBase64: string; mimeType: string }>;
-      onSpeechDownloadProgress: (callback: (progress: OfflineDownloadProgress) => void) => () => void;
       getOfflineLanguages: () => Promise<OfflineLanguage[]>;
       downloadOfflineLanguage: (language: string) => Promise<void>;
       translateOffline: (input: { text: string; sourceLang: string; targetLang: string }) => Promise<{ text: string }>;

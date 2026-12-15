@@ -36,7 +36,6 @@ run([
   "--specpath", helperDir,
   "--collect-all", "liteparse",
   "--collect-all", "onnxruntime",
-  "--collect-all", "piper_tts",
   "--collect-all", "PIL",
   path.join(helperDir, "helper.py"),
 ], bundledPython);

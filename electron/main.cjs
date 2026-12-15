@@ -44,9 +44,8 @@ function startOfflineHelper() {
       return;
     }
     if (message.event === "progress") {
-      const channel = message.category === "speech" ? "speech:download-progress" : "translation:offline-progress";
       for (const window of BrowserWindow.getAllWindows()) {
-        window.webContents.send(channel, {
+        window.webContents.send("translation:offline-progress", {
           language: message.language,
           downloaded: message.downloaded,
           total: message.total,
@@ -124,21 +123,6 @@ ipcMain.handle("ocr:recognize", (_event, imageDataUrl, pageWidth, pageHeight) =>
     throw new Error("اندازهٔ صفحه برای OCR معتبر نیست.");
   }
   return requestOfflineTranslator("ocr", { imageDataUrl, pageWidth, pageHeight });
-});
-
-ipcMain.handle("speech:languages", () => requestOfflineTranslator("speech-languages"));
-ipcMain.handle("speech:download", (_event, language) => {
-  if (!isLanguageCode(language) || language.length > 3) throw new Error("زبان انتخاب‌شده معتبر نیست.");
-  return requestOfflineTranslator("speech-download", { language });
-});
-ipcMain.handle("speech:synthesize", (_event, input) => {
-  if (!input || typeof input.text !== "string" || !input.text.trim() || input.text.length > 12_000) {
-    throw new Error("متن برای تبدیل به گفتار معتبر نیست.");
-  }
-  if (!isLanguageCode(input.language) || input.language.length > 3) throw new Error("زبان گفتار معتبر نیست.");
-  const speed = Number(input.speed);
-  if (!Number.isFinite(speed) || speed < 0.5 || speed > 2) throw new Error("سرعت گفتار باید بین ۰٫۵ تا ۲ باشد.");
-  return requestOfflineTranslator("speech-synthesize", { text: input.text, language: input.language, speed });
 });
 
 ipcMain.handle("window:minimize", (event) => {
