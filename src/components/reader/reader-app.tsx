@@ -831,6 +831,7 @@ function ReaderShell() {
           }}
           translatedBlocks={translatedBlocks}
           ocrBlocks={pageBlocksPage === page && pageBlocks.some((block) => block.paragraphSignature?.startsWith("ocr-")) ? pageBlocks : []}
+          ocrRunning={ocrRunning}
           className="min-h-[min(24rem,58dvh)] min-w-0 flex-1 max-md:flex-[2]"
         />
         {split ? (

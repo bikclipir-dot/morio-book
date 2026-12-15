@@ -294,31 +294,28 @@ class TinyAva:
         return bytes(value - 3 for value in decoder_ids[1:] if 3 <= value <= 258).decode("utf-8", errors="ignore").strip()
 
     def _fa_phones(self, text):
-        representation = self._g2p(text)
+        letter_phones = {
+            "ا": "ɑː", "آ": "ɑː", "ب": "b", "پ": "p", "ت": "t", "ث": "s",
+            "ج": "dʒ", "چ": "tʃ", "ح": "h", "خ": "x", "د": "d", "ذ": "z",
+            "ر": "ɹ", "ز": "z", "ژ": "ʒ", "س": "s", "ش": "ʃ", "ص": "s",
+            "ض": "z", "ط": "t", "ظ": "z", "ع": "ʔ", "غ": "ɡ", "ف": "f",
+            "ق": "q", "ک": "k", "گ": "ɡ", "ل": "l", "م": "m", "ن": "n",
+            "و": "uː", "ه": "h", "ی": "iː", "ء": "ʔ",
+        }
         result = []
-        for raw_word in representation.split():
-            match = re.match(r"^(.*?)-(ye|e)$", raw_word)
-            stem = (match.group(1).replace("-", "") if match and match.group(1) else raw_word.replace("-", ""))
-            suffix = match.group(2) if match and match.group(1) else ""
+        for raw_word in re.findall(r"[\u0600-\u06ff]+", text):
             phones = []
-            index = 0
-            while index < len(stem):
-                if index + 1 < len(stem) and stem[index:index + 2] == "zh":
-                    phones.append(["ʒ", 0])
-                    index += 2
+            for character in raw_word:
+                phone = letter_phones.get(character)
+                if not phone:
                     continue
-                phone = _REPR1_TO_IPA.get(stem[index])
-                if phone:
-                    phones.append([phone, 0])
-                index += 1
+                if phones and phones[-1][0] not in _VOWELS and phone not in _VOWELS:
+                    phones.append(["ə", 0])
+                phones.append([phone, 0])
             for phone in reversed(phones):
                 if phone[0] in _VOWELS:
                     phone[1] = 1
                     break
-            for letter in suffix:
-                phone = _REPR1_TO_IPA.get(letter)
-                if phone:
-                    phones.append([phone, 2 if phone in _VOWELS else 0])
             if phones:
                 result.append(phones)
         return result
@@ -414,7 +411,10 @@ _tiny_ava = None
 
 
 def synthesize_speech(text, language, speed, models_root):
-    if not isinstance(text, str) or not text.strip() or len(text) > 12000:
+    if not isinstance(text, str):
+        raise ValueError("متن گفتار باید بین ۱ تا ۱۲۰۰۰ نویسه باشد.")
+    text = "".join(character for character in text if not 0xD800 <= ord(character) <= 0xDFFF)
+    if not text.strip() or len(text) > 12000:
         raise ValueError("متن گفتار باید بین ۱ تا ۱۲۰۰۰ نویسه باشد.")
     if not isinstance(language, str) or not re.fullmatch(r"[a-z]{2,3}", language):
         raise ValueError("زبان گفتار معتبر نیست.")
@@ -442,7 +442,8 @@ def synthesize_speech(text, language, speed, models_root):
             raise ValueError("ابتدا مدل گفتار این زبان را از تنظیمات دانلود کنید.")
         piper_voice = PiperVoice.load(str(model_path))
         stream = io.BytesIO()
-        piper_voice.synthesize_wav(text, stream, syn_config=SynthesisConfig(length_scale=1.0 / speed, sentence_silence=0.12))
+        with wave.open(stream, "wb") as wav_output:
+            piper_voice.synthesize_wav(text, wav_output, syn_config=SynthesisConfig(length_scale=1.0 / speed, sentence_silence=0.12))
         audio = stream.getvalue()
     if len(audio) > 64_000_000:
         raise ValueError("خروجی گفتار بیش از حد طولانی است؛ متن را به بخش‌های کوتاه‌تر تقسیم کنید.")
