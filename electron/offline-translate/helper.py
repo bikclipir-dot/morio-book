@@ -1,19 +1,26 @@
 import argparse
 import json
 import sys
+from contextlib import redirect_stdout
 from pathlib import Path
 
+protocol_stdout = None
+
 from offline_translate import Translator
+from desktop_models import download_speech_model, recognize_image, speech_languages, synthesize_speech
 
 
 def emit(payload):
-    sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
-    sys.stdout.flush()
+    output = protocol_stdout or sys.stdout
+    output.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    output.flush()
 
 
 def main():
+    global protocol_stdout
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    protocol_stdout = sys.stdout
     parser = argparse.ArgumentParser()
     parser.add_argument("--models", required=True)
     args = parser.parse_args()
@@ -56,8 +63,29 @@ def main():
                 source = params.get("sourceLang")
                 result = translator.translate(text, target=target, source=None if source == "auto" else source)
                 emit({"id": request_id, "result": {"text": result.text, "source": result.source, "target": result.target}})
+            elif method == "ocr":
+                with redirect_stdout(sys.stderr):
+                    result = recognize_image(params.get("imageDataUrl"), params.get("pageWidth"), params.get("pageHeight"), args.models)
+                emit({"id": request_id, "result": result})
+            elif method == "speech-languages":
+                with redirect_stdout(sys.stderr):
+                    result = speech_languages(args.models)
+                emit({"id": request_id, "result": result})
+            elif method == "speech-download":
+                language_code = params.get("language")
+
+                def report_speech_progress(language, done, total):
+                    emit({"event": "progress", "category": "speech", "id": request_id, "language": language, "downloaded": done, "total": total})
+
+                with redirect_stdout(sys.stderr):
+                    result = download_speech_model(language_code, args.models, progress=report_speech_progress)
+                emit({"id": request_id, "result": result})
+            elif method == "speech-synthesize":
+                with redirect_stdout(sys.stderr):
+                    result = synthesize_speech(params.get("text"), params.get("language"), params.get("speed", 1.0), args.models)
+                emit({"id": request_id, "result": result})
             else:
-                emit({"id": request_id, "error": {"message": "درخواست ترجمهٔ آفلاین پشتیبانی نمی‌شود."}})
+                emit({"id": request_id, "error": {"message": "درخواست موتور آفلاین پشتیبانی نمی‌شود."}})
         except Exception as error:
             emit({"id": request.get("id") if isinstance(request, dict) else None, "error": {"message": str(error)}})
 

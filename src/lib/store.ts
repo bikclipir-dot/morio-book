@@ -29,6 +29,7 @@ type SettingsState = {
   uploadName: string;
   history: HistoryItem[];
   translationEngine: TranslationEngine;
+  speechRate: number;
   setTheme: (theme: ThemeMode) => void;
   setSourceLang: (code: string) => void;
   setTargetLang: (code: string) => void;
@@ -41,6 +42,7 @@ type SettingsState = {
   setZoom: (zoom: number) => void;
   setPdfSource: (source: "empty" | "upload", name?: string) => void;
   setTranslationEngine: (engine: TranslationEngine) => void;
+  setSpeechRate: (rate: number) => void;
   addHistory: (item: Omit<HistoryItem, "id" | "ts">) => void;
   clearHistory: () => void;
 };
@@ -64,6 +66,7 @@ export const useSettings = create<SettingsState>()(
       uploadName: "",
       history: [],
       translationEngine: "online",
+      speechRate: 1,
       setTheme: (theme) => set({ theme }),
       setSourceLang: (sourceLang) => set({ sourceLang }),
       setTargetLang: (targetLang) => set({ targetLang }),
@@ -81,6 +84,7 @@ export const useSettings = create<SettingsState>()(
           page: 1,
         }),
       setTranslationEngine: (translationEngine) => set({ translationEngine }),
+      setSpeechRate: (speechRate) => set({ speechRate: Math.min(2, Math.max(0.5, speechRate)) }),
       addHistory: (item) =>
         set((state) => ({
           history: [
@@ -109,6 +113,9 @@ export const useSettings = create<SettingsState>()(
           ...state,
           sourceLang: state.sourceLang === "auto" || !state.sourceLang ? "en" : state.sourceLang,
           translationEngine: state.translationEngine === "offline" ? "offline" : "online",
+          speechRate: typeof state.speechRate === "number" && Number.isFinite(state.speechRate)
+            ? Math.min(2, Math.max(0.5, state.speechRate))
+            : 1,
           pdfSource: state.pdfSource === "upload" ? "upload" : "empty",
         };
       },
@@ -127,6 +134,7 @@ export const useSettings = create<SettingsState>()(
         uploadName: state.uploadName,
         history: state.history.slice(0, 12),
         translationEngine: state.translationEngine,
+        speechRate: state.speechRate,
       }),
     },
   ),
