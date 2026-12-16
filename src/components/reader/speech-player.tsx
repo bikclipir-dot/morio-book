@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { LoaderCircle, Pause, Play, SkipBack, SkipForward, X } from "lucide-react";
+import { LoaderCircle, Pause, Play, RotateCcw, RotateCw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isDesktopApp } from "@/lib/desktop-translation";
 import { useSettings } from "@/lib/store";
@@ -43,86 +43,88 @@ function toWav(samples: Float32Array, sampleRate: number) {
   return new Blob([buffer], { type: "audio/wav" });
 }
 
+const barClass =
+  "fixed inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-[55] mx-auto flex max-w-xl items-center gap-1 rounded-2xl border border-white/15 bg-[var(--header)]/95 p-1.5 text-white shadow-[var(--shadow-float)] backdrop-blur-xl";
+
 export function SpeechPlayer({ text, label, lang, onClose }: Props) {
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [status, setStatus] = useState("در حال آماده‌سازی گفتار…");
+  const [status, setStatus] = useState("Preparing voice…");
+  const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [piperUrl, setPiperUrl] = useState<string | null>(null);
+  const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const speechRate = useSettings((state) => state.speechRate);
   const desktop = isDesktopApp();
   const isPersian = lang === "fa" || lang.startsWith("fa-");
+  const usesAudioElement = isPersian || desktop;
   const audioRef = useRef<HTMLAudioElement>(null);
-  const workerRef = useRef<Worker | null>(null);
-  const audioUrlRef = useRef<string | null>(null);
-  const requestIdRef = useRef(0);
 
   useEffect(() => {
     let active = true;
+    let createdUrl: string | null = null;
+    setError(null);
+    setAudioUrl(null);
+    setProgress(null);
+    setStatus("Preparing voice…");
+
     if (isPersian) {
-      const requestId = ++requestIdRef.current;
+      const requestId = Date.now();
       const worker = new Worker("/tiny-ava/worker.js");
-      workerRef.current = worker;
       worker.onmessage = (event: MessageEvent<AvaMessage>) => {
         const message = event.data;
         if (!active || (message.id !== undefined && message.id !== requestId)) return;
         if (message.type === "status") {
-          setStatus(message.text ?? "در حال آماده‌سازی مدل فارسی…");
+          setStatus("Loading voice model…");
           return;
         }
-        if (message.type === "ready") {
-          setStatus("در حال تولید گفتار فارسی…");
-          worker.postMessage({ type: "speak", id: requestId, text, voice: "parisa", speed: speechRate });
-          return;
-        }
-        if (message.type === "chunk") {
-          const completed = (message.index ?? 0) + 1;
-          setStatus(`بخش ${completed} از ${message.total ?? completed} آماده شد…`);
+        if (message.type === "progress") {
+          const total = message.total ?? 1;
+          setStatus(`Generating speech ${(message.index ?? 0) + 1}/${total}`);
+          setProgress(((message.index ?? 0) + 1) / total);
           return;
         }
         if (message.type === "done" && message.audio && message.sampleRate) {
-          const url = URL.createObjectURL(toWav(message.audio, message.sampleRate));
-          audioUrlRef.current = url;
-          setStatus("");
-          window.setTimeout(() => {
-            if (active) void audioRef.current?.play().then(() => setPlaying(true)).catch(() => setError("پخش صدای فارسی ممکن نشد."));
-          }, 0);
+          createdUrl = URL.createObjectURL(toWav(message.audio, message.sampleRate));
+          setAudioUrl(createdUrl);
+          worker.terminate();
           return;
         }
-        if (message.type === "error") setError(message.message || "تولید گفتار فارسی ناموفق بود.");
+        if (message.type === "error") setError(message.message || "Speech generation failed.");
       };
-      worker.onerror = () => setError("بارگذاری موتور گفتار فارسی ناموفق بود.");
-      worker.postMessage({ type: "load" });
+      worker.onerror = () => active && setError("Could not load the Persian voice engine.");
+      worker.postMessage({ type: "speak", id: requestId, text, voice: "parisa", speed: speechRate });
       return () => {
         active = false;
-        worker.postMessage({ type: "cancel", id: requestId });
         worker.terminate();
-        if (workerRef.current === worker) workerRef.current = null;
-        if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+        if (createdUrl) URL.revokeObjectURL(createdUrl);
       };
     }
 
     if (desktop) {
       const synthesize = window.electronAPI?.synthesizeSpeech;
       if (!synthesize) {
-        setError("موتور گفتار Piper در نسخهٔ دسکتاپ در دسترس نیست.");
+        setError("Offline voice engine is not available.");
         return () => { active = false; };
       }
-      setPiperUrl(null);
-      setStatus("در حال آماده‌سازی صدای Piper…");
       void synthesize({ text, language: (lang === "auto" ? "en" : lang).slice(0, 2).toLowerCase(), speed: speechRate })
         .then((result) => {
-          if (active) setPiperUrl(URL.createObjectURL(new Blob([Uint8Array.from(atob(result.audioBase64), (character) => character.charCodeAt(0))], { type: result.mimeType })));
+          if (!active) return;
+          const bytes = Uint8Array.from(atob(result.audioBase64), (character) => character.charCodeAt(0));
+          createdUrl = URL.createObjectURL(new Blob([bytes], { type: result.mimeType }));
+          setAudioUrl(createdUrl);
         })
         .catch((synthesisError: unknown) => {
-          if (active) setError(synthesisError instanceof Error ? synthesisError.message : "تبدیل متن به گفتار انجام نشد.");
+          if (active) setError(synthesisError instanceof Error ? synthesisError.message : "Speech generation failed.");
         });
-      return () => { active = false; };
+      return () => {
+        active = false;
+        if (createdUrl) URL.revokeObjectURL(createdUrl);
+      };
     }
 
     if (!("speechSynthesis" in window) || typeof SpeechSynthesisUtterance === "undefined") {
-      setError("گفتار دستگاه در دسترس نیست.");
+      setError("Speech is not supported on this device.");
       return () => { active = false; };
     }
     const speech = window.speechSynthesis;
@@ -136,7 +138,7 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
       onClose();
     };
     utterance.onerror = (event) => {
-      if (active && event.error !== "canceled" && event.error !== "interrupted") setError("صدای انتخاب‌شده در این دستگاه در دسترس نیست.");
+      if (active && event.error !== "canceled" && event.error !== "interrupted") setError("No voice is available for this language on this device.");
     };
     speech.cancel();
     speech.speak(utterance);
@@ -146,24 +148,17 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
     };
   }, [desktop, isPersian, lang, onClose, speechRate, text]);
 
-  useEffect(() => () => {
-    if (piperUrl) URL.revokeObjectURL(piperUrl);
-  }, [piperUrl]);
-
   useEffect(() => {
-    if (!desktop || !piperUrl) return;
-    void audioRef.current?.play().then(() => setPlaying(true)).catch(() => setError("پخش صدای Piper ممکن نشد."));
-  }, [desktop, piperUrl]);
+    if (!audioUrl) return;
+    void audioRef.current?.play().then(() => setPlaying(true)).catch(() => setPlaying(false));
+  }, [audioUrl]);
 
   const toggle = () => {
-    if (isPersian || desktop) {
+    if (usesAudioElement) {
       const audio = audioRef.current;
       if (!audio) return;
-      if (audio.paused) void audio.play().then(() => setPlaying(true)).catch(() => setError("پخش صدا ممکن نشد."));
-      else {
-        audio.pause();
-        setPlaying(false);
-      }
+      if (audio.paused) void audio.play().catch(() => setError("Playback failed."));
+      else audio.pause();
       return;
     }
     if (window.speechSynthesis.paused) {
@@ -175,40 +170,88 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
     }
   };
 
+  const seekBy = (delta: number) => {
+    const audio = audioRef.current;
+    if (!audio || !Number.isFinite(audio.duration)) return;
+    audio.currentTime = Math.min(audio.duration, Math.max(0, audio.currentTime + delta));
+  };
+
+  const closeButton = (
+    <Button variant="ghost" size="icon" className="shrink-0 text-white/80 hover:text-white" aria-label="Close player" onClick={onClose}>
+      <X className="size-4" />
+    </Button>
+  );
+
   if (error) {
     return (
-      <div data-translation-ui="" className="fixed bottom-4 left-1/2 z-[55] flex max-w-[min(94vw,40rem)] -translate-x-1/2 items-center gap-3 rounded-2xl border border-white/15 bg-[var(--header)]/95 px-4 py-3 text-xs text-white shadow-[var(--shadow-float)] backdrop-blur-xl" role="alert">
-        <span>{error}</span>
-        <Button variant="ghost" size="icon-sm" aria-label="Close" onClick={onClose}><X className="size-4" /></Button>
+      <div data-translation-ui="" className={barClass} role="alert">
+        <span className="min-w-0 flex-1 px-3 text-sm">{error}</span>
+        {closeButton}
       </div>
     );
   }
 
-  if ((isPersian && !audioUrlRef.current) || (desktop && !piperUrl)) {
+  if (usesAudioElement && !audioUrl) {
     return (
-      <div data-translation-ui="" className="fixed bottom-4 left-1/2 z-[55] flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/15 bg-[var(--header)]/95 px-4 py-2 text-xs text-white shadow-[var(--shadow-float)] backdrop-blur-xl" role="status" aria-live="polite">
-        <LoaderCircle className="size-4 animate-spin" />
-        <span>{status}</span>
-        <Button variant="ghost" size="icon-sm" aria-label="Close player" onClick={onClose}><X className="size-4" /></Button>
+      <div data-translation-ui="" className={barClass} role="status" aria-live="polite">
+        <LoaderCircle className="ms-2 size-4 shrink-0 animate-spin" aria-hidden />
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5 px-2">
+          <span className="truncate text-sm">{status}</span>
+          <div className="h-1 overflow-hidden rounded-full bg-white/15">
+            <div className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-300" style={{ width: `${Math.round((progress ?? 0.04) * 100)}%` }} />
+          </div>
+        </div>
+        {closeButton}
       </div>
     );
   }
 
   return (
     <>
-      {isPersian || desktop ? <audio ref={audioRef} src={isPersian ? audioUrlRef.current ?? undefined : piperUrl ?? undefined} onLoadedMetadata={(event) => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)} onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)} onEnded={onClose} onPause={() => setPlaying(false)} onPlay={() => setPlaying(true)} /> : null}
-      <div data-translation-ui="" className="fixed inset-x-1/2 bottom-4 z-[55] flex w-[min(94vw,40rem)] -translate-x-1/2 items-center gap-1 rounded-2xl border border-white/15 bg-[var(--header)]/95 px-2 py-2 text-white shadow-[var(--shadow-float)] backdrop-blur-xl" dir="ltr" role="group" aria-label={`${label} speech controls`}>
-        <Button variant="ghost" size="icon-sm" aria-label={playing ? "Pause" : "Resume"} onClick={toggle}>{playing ? <Pause className="size-4" /> : <Play className="size-4" />}</Button>
-        {isPersian || desktop ? (
+      {usesAudioElement ? (
+        <audio
+          ref={audioRef}
+          src={audioUrl ?? undefined}
+          onLoadedMetadata={(event) => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
+          onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
+          onEnded={onClose}
+          onPause={() => setPlaying(false)}
+          onPlay={() => setPlaying(true)}
+        />
+      ) : null}
+      <div data-translation-ui="" className={barClass} dir="ltr" role="group" aria-label={`${label} playback`}>
+        <Button variant="ghost" size="icon" className="shrink-0 rounded-xl bg-white/10 hover:bg-white/20" aria-label={playing ? "Pause" : "Play"} onClick={toggle}>
+          {playing ? <Pause className="size-4" /> : <Play className="size-4" />}
+        </Button>
+        {usesAudioElement ? (
           <>
-            <Button variant="ghost" size="icon-sm" aria-label="Back 10 seconds" onClick={() => { if (audioRef.current) audioRef.current.currentTime = Math.max(0, audioRef.current.currentTime - 10); }}><SkipBack className="size-4" /></Button>
-            <span className="min-w-9 text-center text-[11px] tabular-nums text-white/70">{formatTime(currentTime)}</span>
-            <input type="range" aria-label="Seek playback" min={0} max={duration || 0} step="0.1" value={Math.min(currentTime, duration || 0)} disabled={!duration} onChange={(event) => { const nextTime = Number(event.target.value); if (audioRef.current) audioRef.current.currentTime = nextTime; setCurrentTime(nextTime); }} className="h-1.5 min-w-0 flex-1 cursor-pointer accent-[var(--accent)] disabled:opacity-50" />
-            <span className="min-w-9 text-center text-[11px] tabular-nums text-white/70">{formatTime(duration)}</span>
-            <Button variant="ghost" size="icon-sm" aria-label="Forward 10 seconds" onClick={() => { const audio = audioRef.current; if (audio && Number.isFinite(audio.duration)) audio.currentTime = Math.min(audio.duration, audio.currentTime + 10); }}><SkipForward className="size-4" /></Button>
+            <Button variant="ghost" size="icon" className="hidden shrink-0 sm:inline-flex" aria-label="Back 10 seconds" onClick={() => seekBy(-10)}><RotateCcw className="size-4" /></Button>
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5 px-2">
+              <input
+                type="range"
+                aria-label="Seek"
+                min={0}
+                max={duration || 0}
+                step="0.1"
+                value={Math.min(currentTime, duration || 0)}
+                disabled={!duration}
+                onChange={(event) => {
+                  const nextTime = Number(event.target.value);
+                  if (audioRef.current) audioRef.current.currentTime = nextTime;
+                  setCurrentTime(nextTime);
+                }}
+                className="h-1.5 w-full cursor-pointer accent-[var(--accent)] disabled:opacity-50"
+              />
+              <div className="flex justify-between text-[11px] tabular-nums text-white/60">
+                <span>{formatTime(currentTime)}</span>
+                <span className="truncate px-2">{label}</span>
+                <span>{formatTime(duration)}</span>
+              </div>
+            </div>
+            <Button variant="ghost" size="icon" className="hidden shrink-0 sm:inline-flex" aria-label="Forward 10 seconds" onClick={() => seekBy(10)}><RotateCw className="size-4" /></Button>
           </>
-        ) : <span className="flex-1 text-xs text-white/75">در حال خواندن با صدای دستگاه</span>}
-        <Button variant="ghost" size="icon-sm" aria-label="Close player" onClick={onClose}><X className="size-4" /></Button>
+        ) : <span className="min-w-0 flex-1 truncate px-2 text-sm text-white/80">{label}</span>}
+        {closeButton}
       </div>
     </>
   );

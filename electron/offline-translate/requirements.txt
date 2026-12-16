@@ -1,5 +1,4 @@
 offline-translate
-numpy
 onnxruntime
 piper-tts
 pyinstaller

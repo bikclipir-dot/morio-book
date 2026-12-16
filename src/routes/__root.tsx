@@ -10,16 +10,16 @@ export const Route = createRootRoute({
   head: () => ({
     meta: [
       { charSet: "utf-8" },
-      { name: "viewport", content: "width=device-width, initial-scale=1" },
+      { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
       { title: APP_NAME },
       {
         name: "description",
-        content: "Morio Book؛ کتاب‌خوان PDF برای ترجمه و پخش صوت متن",
+        content: "Morio Book — PDF reader with translation and read-aloud",
       },
       { property: "og:title", content: APP_NAME },
       {
         property: "og:description",
-        content: "Morio Book؛ کتاب‌خوان PDF برای ترجمه و پخش صوت متن",
+        content: "Morio Book — PDF reader with translation and read-aloud",
       },
       { property: "og:type", content: "website" },
       { property: "og:site_name", content: APP_NAME },
@@ -27,7 +27,7 @@ export const Route = createRootRoute({
       { name: "twitter:title", content: APP_NAME },
       {
         name: "twitter:description",
-        content: "Morio Book؛ کتاب‌خوان PDF برای ترجمه و پخش صوت متن",
+        content: "Morio Book — PDF reader with translation and read-aloud",
       },
       { name: "application-name", content: APP_NAME },
       { name: "apple-mobile-web-app-title", content: APP_NAME },
@@ -36,16 +36,12 @@ export const Route = createRootRoute({
     links: [
       { rel: "icon", type: "image/png", href: "/morio-book-icon.png" },
       { rel: "stylesheet", href: appCss },
-      {
-        rel: "stylesheet",
-        href: "https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700&display=swap",
-      },
       { rel: "manifest", href: "/__grok/manifest.webmanifest" },
       { rel: "apple-touch-icon", href: "/__grok/icon-180.png" },
     ],
   }),
   component: () => (
-    <html lang="fa" dir="rtl" suppressHydrationWarning>
+    <html lang="en" dir="ltr" className="bg-bg" suppressHydrationWarning>
       <head>
         <HeadContent />
       </head>
