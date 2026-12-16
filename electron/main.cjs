@@ -35,6 +35,7 @@ function startOfflineHelper() {
     windowsHide: true,
     env: { ...process.env, PYTHONIOENCODING: "utf-8" },
   });
+  child.stdout.setEncoding("utf8");
   const lines = readline.createInterface({ input: child.stdout });
   lines.on("line", (line) => {
     let message;
@@ -84,7 +85,7 @@ function requestOfflineTranslator(method, params = {}) {
   const id = ++offlineRequestId;
   return new Promise((resolve, reject) => {
     offlineRequests.set(id, { resolve, reject });
-    child.stdin.write(`${JSON.stringify({ id, method, params })}\n`, (error) => {
+    child.stdin.write(`${JSON.stringify({ id, method, params })}\n`, "utf8", (error) => {
       if (!error) return;
       offlineRequests.delete(id);
       reject(error);
