@@ -20,7 +20,7 @@ function startOfflineHelper() {
   let command;
   let args;
   if (app.isPackaged) {
-    if (!fs.existsSync(packagedHelper)) throw new Error("مترجم آفلاین همراه برنامه نصب نشده است.");
+    if (!fs.existsSync(packagedHelper)) throw new Error("Offline translator is not installed.");
     command = packagedHelper;
     args = ["--models", modelsDir];
   } else if (fs.existsSync(path.join(__dirname, "offline-translate", "dist", "offline-translate-helper.exe"))) {
@@ -56,7 +56,7 @@ function startOfflineHelper() {
     const pending = offlineRequests.get(message.id);
     if (!pending) return;
     offlineRequests.delete(message.id);
-    if (message.error) pending.reject(new Error(String(message.error.message || "ترجمهٔ آفلاین انجام نشد.")));
+    if (message.error) pending.reject(new Error(String(message.error.message || "Offline translation failed.")));
     else pending.resolve(message.result);
   });
   child.stderr.on("data", (chunk) => console.error("Offline translation helper:", String(chunk).trim()));
@@ -69,7 +69,7 @@ function startOfflineHelper() {
   });
   child.on("exit", (code) => {
     if (offlineHelper === child) offlineHelper = null;
-    const error = new Error(code === 0 ? "مترجم آفلاین بسته شد." : "اجرای مترجم آفلاین ناموفق بود.");
+    const error = new Error(code === 0 ? "Offline translator stopped." : "Offline translator failed to start.");
     for (const [id, pending] of offlineRequests) {
       offlineRequests.delete(id);
       pending.reject(error);
@@ -99,19 +99,19 @@ function isLanguageCode(value) {
 ipcMain.handle("translation:offline-languages", () => requestOfflineTranslator("languages"));
 ipcMain.handle("speech:piper-languages", () => requestOfflineTranslator("piper-languages"));
 ipcMain.handle("speech:piper-download", (_event, language) => {
-  if (!isLanguageCode(language) || language === "fa") throw new Error("زبان انتخاب‌شده برای Piper معتبر نیست.");
+  if (!isLanguageCode(language) || language === "fa") throw new Error("Invalid voice language.");
   return requestOfflineTranslator("piper-download", { language: language.slice(0, 2).toLowerCase() });
 });
 ipcMain.handle("translation:offline-download", (_event, language) => {
-  if (!isLanguageCode(language)) throw new Error("زبان انتخاب‌شده معتبر نیست.");
+  if (!isLanguageCode(language)) throw new Error("Invalid language.");
   return requestOfflineTranslator("download", { language });
 });
 ipcMain.handle("translation:offline-translate", (_event, input) => {
   if (!input || typeof input.text !== "string" || input.text.trim().length === 0 || input.text.length > 12000) {
-    throw new Error("متن برای ترجمه معتبر نیست.");
+    throw new Error("Invalid text.");
   }
   if (!isLanguageCode(input.sourceLang) || !isLanguageCode(input.targetLang)) {
-    throw new Error("زبان مبدا یا مقصد معتبر نیست.");
+    throw new Error("Invalid source or target language.");
   }
   return requestOfflineTranslator("translate", {
     text: input.text,
@@ -122,13 +122,13 @@ ipcMain.handle("translation:offline-translate", (_event, input) => {
 
 ipcMain.handle("speech:synthesize", (_event, input) => {
   if (!input || typeof input.text !== "string" || !input.text.trim() || input.text.length > 12_000) {
-    throw new Error("متن گفتار باید بین ۱ تا ۱۲۰۰۰ نویسه باشد.");
+    throw new Error("Speech text must be 1–12000 characters.");
   }
   if (!isLanguageCode(input.language) || input.language === "fa") {
-    throw new Error("زبان انتخاب‌شده برای Piper معتبر نیست.");
+    throw new Error("Invalid voice language.");
   }
   if (!Number.isFinite(input.speed) || input.speed < 0.5 || input.speed > 2) {
-    throw new Error("سرعت گفتار معتبر نیست.");
+    throw new Error("Invalid speech rate.");
   }
   return requestOfflineTranslator("speech-synthesize", {
     text: input.text,

@@ -60,12 +60,12 @@ def _catalog(models_root):
 
 
 PIPER_LANGUAGE_NAMES = {
-    "ar": "عربی", "ca": "کاتالان", "cs": "چکی", "da": "دانمارکی", "de": "آلمانی",
-    "el": "یونانی", "en": "انگلیسی", "es": "اسپانیایی", "fi": "فنلاندی", "fr": "فرانسوی",
-    "hu": "مجاری", "is": "ایسلندی", "it": "ایتالیایی", "ka": "گرجی", "kk": "قزاقی",
-    "ne": "نپالی", "nl": "هلندی", "no": "نروژی", "pl": "لهستانی", "pt": "پرتغالی",
-    "ro": "رومانیایی", "ru": "روسی", "sk": "اسلواکی", "sr": "صربی", "sv": "سوئدی",
-    "sw": "سواحیلی", "tr": "ترکی", "uk": "اوکراینی", "vi": "ویتنامی", "zh": "چینی",
+    "ar": "Arabic", "ca": "Catalan", "cs": "Czech", "da": "Danish", "de": "German",
+    "el": "Greek", "en": "English", "es": "Spanish", "fi": "Finnish", "fr": "French",
+    "hu": "Hungarian", "is": "Icelandic", "it": "Italian", "ka": "Georgian", "kk": "Kazakh",
+    "ne": "Nepali", "nl": "Dutch", "no": "Norwegian", "pl": "Polish", "pt": "Portuguese",
+    "ro": "Romanian", "ru": "Russian", "sk": "Slovak", "sr": "Serbian", "sv": "Swedish",
+    "sw": "Swahili", "tr": "Turkish", "uk": "Ukrainian", "vi": "Vietnamese", "zh": "Chinese",
 }
 
 
@@ -85,10 +85,10 @@ def list_piper_languages(models_root):
 
 def download_piper_language(language, models_root, progress=None):
     if not isinstance(language, str) or not re.fullmatch(r"[a-z]{2,3}", language):
-        raise ValueError("زبان انتخاب‌شده برای Piper معتبر نیست.")
+        raise ValueError("Invalid voice language.")
     voice = _catalog(models_root).get(language)
     if not voice:
-        raise ValueError("برای این زبان مدل Piper با کیفیت متوسط موجود نیست.")
+        raise ValueError("No voice is available for this language.")
     root = Path(models_root) / "piper" / voice["key"]
     _download(PIPER_FILES_URL + urllib.parse.quote(voice["model"], safe="/"), root / Path(voice["model"]).name, progress)
     _download(PIPER_FILES_URL + urllib.parse.quote(voice["config"], safe="/"), root / Path(voice["config"]).name, progress)
@@ -96,19 +96,19 @@ def download_piper_language(language, models_root, progress=None):
 
 def synthesize_speech(text, language, speed, models_root):
     if not isinstance(text, str):
-        raise ValueError("متن گفتار باید بین ۱ تا ۱۲۰۰۰ نویسه باشد.")
+        raise ValueError("Speech text must be 1–12000 characters.")
     text = "".join(character for character in text if not 0xD800 <= ord(character) <= 0xDFFF)
     text = unicodedata.normalize("NFKC", text)
     if not text.strip() or len(text) > 12000:
-        raise ValueError("متن گفتار باید بین ۱ تا ۱۲۰۰۰ نویسه باشد.")
+        raise ValueError("Speech text must be 1–12000 characters.")
     if not isinstance(language, str) or not re.fullmatch(r"[a-z]{2,3}", language):
-        raise ValueError("زبان گفتار معتبر نیست.")
+        raise ValueError("Invalid speech language.")
     speed = float(speed)
     if not 0.5 <= speed <= 2:
-        raise ValueError("سرعت گفتار باید بین ۰٫۵ تا ۲ باشد.")
+        raise ValueError("Speech rate must be between 0.5 and 2.")
     voice = _catalog(models_root).get(language)
     if not voice:
-        raise ValueError("برای این زبان مدل Piper با کیفیت متوسط موجود نیست.")
+        raise ValueError("No voice is available for this language.")
     root = Path(models_root) / "piper" / voice["key"]
     model_path = _download(PIPER_FILES_URL + urllib.parse.quote(voice["model"], safe="/"), root / Path(voice["model"]).name)
     _download(PIPER_FILES_URL + urllib.parse.quote(voice["config"], safe="/"), root / Path(voice["config"]).name)
@@ -119,5 +119,5 @@ def synthesize_speech(text, language, speed, models_root):
         voice_engine.synthesize_wav(text, wav_output, syn_config=SynthesisConfig(length_scale=1.0 / speed, sentence_silence=0.12))
     audio = output.getvalue()
     if len(audio) > 64_000_000:
-        raise ValueError("خروجی گفتار بیش از حد طولانی است؛ متن را کوتاه‌تر کنید.")
+        raise ValueError("Speech output is too long; use shorter text.")
     return {"audioBase64": base64.b64encode(audio).decode("ascii"), "mimeType": "audio/wav"}

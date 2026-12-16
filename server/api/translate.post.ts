@@ -31,21 +31,21 @@ function normalizeRequest(body: TranslationRequest) {
       : [];
 
   if (!LANGUAGE_CODE.test(sourceLang) || !LANGUAGE_CODE.test(targetLang)) {
-    throw new Error("زبان مبدا یا مقصد معتبر نیست.");
+    throw new Error("Invalid source or target language.");
   }
   if (!rawBlocks.length || rawBlocks.length > MAX_BLOCKS) {
-    throw new Error("تعداد بخش‌های ترجمه معتبر نیست.");
+    throw new Error("Invalid number of segments.");
   }
 
   const ids = new Set<string>();
   const blocks = rawBlocks.map((value, index): TranslationBlock => {
-    if (!value || typeof value !== "object") throw new Error("ساختار بخش ترجمه معتبر نیست.");
+    if (!value || typeof value !== "object") throw new Error("Invalid segment.");
     const item = value as Record<string, unknown>;
     const id = typeof item.id === "string" ? item.id : String(index);
     const category = item.category === "selection" ? "selection" : "paragraph";
     const text = typeof item.text === "string" ? normalizePersianUnicode(item.text).trim() : "";
     if (!id || id.length > 80 || ids.has(id) || !text) {
-      throw new Error("شناسه یا متن یکی از بخش‌های ترجمه معتبر نیست.");
+      throw new Error("Invalid segment id or text.");
     }
     ids.add(id);
     return { id, category, text };
@@ -53,7 +53,7 @@ function normalizeRequest(body: TranslationRequest) {
 
   const characterCount = blocks.reduce((total, block) => total + block.text.length, 0);
   if (characterCount > MAX_BATCH_CHARACTERS) {
-    throw new Error("متن صفحه از سقف یک درخواست ترجمه بیشتر است.");
+    throw new Error("Page text is too long for one request.");
   }
 
   return { blocks, sourceLang, targetLang };
@@ -73,7 +73,7 @@ async function requestGoogleTranslation(text: string, sourceLang: string, target
     body: params,
     signal: AbortSignal.timeout(20000),
   });
-  if (!response.ok) throw new Error("سرویس ترجمه گوگل در دسترس نیست.");
+  if (!response.ok) throw new Error("Google Translate is unavailable.");
 
   const payload = await response.json() as unknown[];
   const segments = Array.isArray(payload[0]) ? payload[0] : [];
@@ -81,7 +81,7 @@ async function requestGoogleTranslation(text: string, sourceLang: string, target
     .map((segment) => (Array.isArray(segment) && typeof segment[0] === "string" ? segment[0] : ""))
     .join("")
     .trim();
-  if (!textResult) throw new Error("پاسخ ترجمه گوگل خالی بود.");
+  if (!textResult) throw new Error("Google Translate returned an empty response.");
   return { text: textResult, detected: typeof payload[2] === "string" ? payload[2] : undefined };
 }
 
@@ -124,7 +124,7 @@ export async function translateRequest(body: TranslationRequest) {
       .map((text) => text.trim())
       .filter(Boolean);
     if (paragraphs.length !== blocks.length) {
-      throw new Error("ترجمه دریافت شد اما دسته‌بندی بخش‌های آن کامل نیست.");
+      throw new Error("Translation is incomplete.");
     }
     return {
       blocks: blocks.map((block, index) => ({ ...block, text: paragraphs[index] })),
@@ -144,7 +144,7 @@ export default defineEventHandler(async (event) => {
     setResponseStatus(event, 502);
     return {
       ok: false,
-      error: error instanceof Error ? error.message : "ترجمه در حال حاضر در دسترس نیست.",
+      error: error instanceof Error ? error.message : "Translation is currently unavailable.",
     };
   }
 });

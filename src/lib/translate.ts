@@ -32,7 +32,7 @@ async function requestTranslation(input: TranslateInput): Promise<TranslateResul
     if (!response.ok || payload.ok !== true || !Array.isArray(payload.blocks)) {
       return {
         ok: false,
-        error: payload.error || "ترجمه در دسترس نیست. دوباره تلاش کنید.",
+        error: payload.error || "Translation is unavailable. Try again.",
       };
     }
     const blocks = payload.blocks.filter((block): block is TranslationBlock =>
@@ -43,11 +43,11 @@ async function requestTranslation(input: TranslateInput): Promise<TranslateResul
       && typeof (block as TranslationBlock).category === "string",
     );
     if (blocks.length !== input.blocks.length) {
-      return { ok: false, error: "پاسخ دسته‌بندی‌شدهٔ ترجمه معتبر نیست." };
+      return { ok: false, error: "Invalid translation response." };
     }
     return { ok: true, blocks, detected: payload.detected };
   } catch {
-    return { ok: false, error: "اتصال به سرویس ترجمه برقرار نشد. اتصال اینترنت را بررسی کنید." };
+    return { ok: false, error: "Could not reach the translation service. Check your connection." };
   }
 }
 
@@ -63,6 +63,6 @@ export async function translateText(input: { text: string; sourceLang: string; t
   });
   if (!result.ok) return result;
   const translated = result.blocks[0]?.text;
-  if (!translated) return { ok: false as const, error: "پاسخ ترجمه خالی بود." };
+  if (!translated) return { ok: false as const, error: "Translation was empty." };
   return { ok: true as const, text: translated, detected: result.detected };
 }

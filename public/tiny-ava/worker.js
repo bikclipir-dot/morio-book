@@ -111,10 +111,7 @@ async function fetchBytes(url, label, baseP, spanP) {
 }
 
 async function loadAll() {
-  if (ttsSess && g2pEncSess && g2pDecSess && enLex) {
-    postMessage({ type: "ready" });
-    return;
-  }
+  if (ttsSess && g2pEncSess && g2pDecSess && enLex) return;
   ort.env.wasm.wasmPaths = ORT_CDN;
   ort.env.wasm.numThreads = 1;
 
@@ -133,8 +130,7 @@ async function loadAll() {
   g2pDecSess = await ort.InferenceSession.create(decBytes, { executionProviders: ["wasm"] });
   ttsSess = await ort.InferenceSession.create(ttsBytes, { executionProviders: ["wasm"] });
 
-  sendStatus("Ready — all 4 voices loaded locally.", 1.0);
-  postMessage({ type: "ready" });
+  sendStatus("Voice model ready", 1.0);
 }
 
 function normalizeText(text) {
@@ -407,7 +403,7 @@ self.onmessage = async (ev) => {
       postMessage({ type: "cache_cleared" });
       return;
     }
-    if (msg.type === "load") { await loadAll(); return; }
+    if (msg.type === "load") { await loadAll(); postMessage({ type: "ready" }); return; }
     if (msg.type === "cancel") { cancelledId = msg.id; return; }
     if (msg.type === "speak") {
       const { id, text, voice = "parisa", speed = 1.0, pitchShift = 0.0, pitchRange = 1.05 } = msg;
@@ -422,7 +418,7 @@ self.onmessage = async (ev) => {
 
       for (let i = 0; i < sents.length; i++) {
         if (cancelledId === id) return;
-        sendStatus(`در حال تولید بخش ${i + 1} از ${sents.length}…`);
+        postMessage({ type: "progress", id, index: i, total: sents.length });
         const t0 = performance.now();
         const ph = await phonemizeSentence(sents[i]);
         g2pMs += performance.now() - t0;
