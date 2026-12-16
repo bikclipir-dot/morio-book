@@ -107,6 +107,19 @@ def main():
                         raise
                     result = translator.translate(text, target=target)
                 emit({"id": request_id, "result": {"text": result.text, "source": result.source, "target": result.target}})
+            elif method == "piper-languages":
+                from desktop_models import list_piper_languages
+                emit({"id": request_id, "result": list_piper_languages(args.models)})
+            elif method == "piper-download":
+                from desktop_models import download_piper_language
+                language_code = params.get("language")
+
+                def report_piper_progress(done, total):
+                    emit({"event": "progress", "id": request_id, "language": f"piper:{language_code}", "downloaded": done, "total": total})
+
+                with redirect_stdout(sys.stderr):
+                    download_piper_language(language_code, args.models, report_piper_progress)
+                emit({"id": request_id, "result": {"installed": True, "language": language_code}})
             elif method == "speech-synthesize":
                 with redirect_stdout(sys.stderr):
                     result = synthesize_speech(params.get("text"), params.get("language"), params.get("speed", 1.0), args.models)

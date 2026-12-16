@@ -12,7 +12,7 @@ PIPER_MANIFEST_URL = "https://huggingface.co/rhasspy/piper-voices/raw/main/voice
 PIPER_FILES_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main/"
 
 
-def _download(url, destination):
+def _download(url, destination, progress=None):
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.is_file() and destination.stat().st_size:
@@ -21,8 +21,13 @@ def _download(url, destination):
     request = urllib.request.Request(url, headers={"User-Agent": "MorioBook/1.0"})
     try:
         with urllib.request.urlopen(request, timeout=60) as response, temporary.open("wb") as output:
+            total = int(response.headers.get("Content-Length") or 0)
+            downloaded = 0
             while chunk := response.read(1024 * 1024):
                 output.write(chunk)
+                downloaded += len(chunk)
+                if progress:
+                    progress(downloaded, total)
         temporary.replace(destination)
         return destination
     except Exception:
@@ -52,6 +57,41 @@ def _catalog(models_root):
         if code not in voices:
             voices[code] = {"key": key, "model": model, "config": config}
     return voices
+
+
+PIPER_LANGUAGE_NAMES = {
+    "ar": "عربی", "ca": "کاتالان", "cs": "چکی", "da": "دانمارکی", "de": "آلمانی",
+    "el": "یونانی", "en": "انگلیسی", "es": "اسپانیایی", "fi": "فنلاندی", "fr": "فرانسوی",
+    "hu": "مجاری", "is": "ایسلندی", "it": "ایتالیایی", "ka": "گرجی", "kk": "قزاقی",
+    "ne": "نپالی", "nl": "هلندی", "no": "نروژی", "pl": "لهستانی", "pt": "پرتغالی",
+    "ro": "رومانیایی", "ru": "روسی", "sk": "اسلواکی", "sr": "صربی", "sv": "سوئدی",
+    "sw": "سواحیلی", "tr": "ترکی", "uk": "اوکراینی", "vi": "ویتنامی", "zh": "چینی",
+}
+
+
+def list_piper_languages(models_root):
+    installed_root = Path(models_root) / "piper"
+    languages = []
+    for code, voice in sorted(_catalog(models_root).items()):
+        model_path = installed_root / voice["key"] / Path(voice["model"]).name
+        config_path = installed_root / voice["key"] / Path(voice["config"]).name
+        languages.append({
+            "code": code,
+            "name": PIPER_LANGUAGE_NAMES.get(code, code.upper()),
+            "installed": model_path.is_file() and config_path.is_file(),
+        })
+    return languages
+
+
+def download_piper_language(language, models_root, progress=None):
+    if not isinstance(language, str) or not re.fullmatch(r"[a-z]{2,3}", language):
+        raise ValueError("زبان انتخاب‌شده برای Piper معتبر نیست.")
+    voice = _catalog(models_root).get(language)
+    if not voice:
+        raise ValueError("برای این زبان مدل Piper با کیفیت متوسط موجود نیست.")
+    root = Path(models_root) / "piper" / voice["key"]
+    _download(PIPER_FILES_URL + urllib.parse.quote(voice["model"], safe="/"), root / Path(voice["model"]).name, progress)
+    _download(PIPER_FILES_URL + urllib.parse.quote(voice["config"], safe="/"), root / Path(voice["config"]).name, progress)
 
 
 def synthesize_speech(text, language, speed, models_root):
