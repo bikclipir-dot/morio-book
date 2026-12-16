@@ -97,10 +97,10 @@ function isLanguageCode(value) {
 }
 
 ipcMain.handle("translation:offline-languages", () => requestOfflineTranslator("languages"));
-ipcMain.handle("speech:piper-languages", () => requestOfflineTranslator("piper-languages"));
-ipcMain.handle("speech:piper-download", (_event, language) => {
-  if (!isLanguageCode(language) || language === "fa") throw new Error("Invalid voice language.");
-  return requestOfflineTranslator("piper-download", { language: language.slice(0, 2).toLowerCase() });
+ipcMain.handle("speech:piper-voices", () => requestOfflineTranslator("piper-voices"));
+ipcMain.handle("speech:piper-download", (_event, voiceId) => {
+  if (typeof voiceId !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(voiceId)) throw new Error("Invalid voice selection.");
+  return requestOfflineTranslator("piper-download", { voiceId });
 });
 ipcMain.handle("translation:offline-download", (_event, language) => {
   if (!isLanguageCode(language)) throw new Error("Invalid language.");
@@ -124,8 +124,11 @@ ipcMain.handle("speech:synthesize", (_event, input) => {
   if (!input || typeof input.text !== "string" || !input.text.trim() || input.text.length > 12_000) {
     throw new Error("Speech text must be 1–12000 characters.");
   }
-  if (!isLanguageCode(input.language) || input.language === "fa") {
+  if (!isLanguageCode(input.language)) {
     throw new Error("Invalid voice language.");
+  }
+  if (input.voiceId !== undefined && (typeof input.voiceId !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(input.voiceId))) {
+    throw new Error("Invalid voice selection.");
   }
   if (!Number.isFinite(input.speed) || input.speed < 0.5 || input.speed > 2) {
     throw new Error("Invalid speech rate.");
@@ -133,6 +136,7 @@ ipcMain.handle("speech:synthesize", (_event, input) => {
   return requestOfflineTranslator("speech-synthesize", {
     text: input.text,
     language: input.language.slice(0, 2).toLowerCase(),
+    voiceId: input.voiceId,
     speed: input.speed,
   });
 });

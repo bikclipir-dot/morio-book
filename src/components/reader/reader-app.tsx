@@ -182,8 +182,10 @@ function ReaderShell() {
   const [translatedPageText, setTranslatedPageText] = useState<string | null>(null);
   const [pageBlocks, setPageBlocks] = useState<TextBlock[]>([]);
   const [pageBlocksPage, setPageBlocksPage] = useState(0);
-  const [pageImage, setPageImage] = useState<string | null>(null);
+  const [pageImage, setPageImage] = useState<Blob | null>(null);
   const [pageImagePage, setPageImagePage] = useState(0);
+  const ocrCacheRef = useRef(new Map<string, { text: string; items: string[]; blocks: TextBlock[] }>());
+  const ocrDocumentKey = `${pdfSource}:${uploadName}`;
   const [pageImageSize, setPageImageSize] = useState({ width: 0, height: 0 });
   const [ocrRunning, setOcrRunning] = useState(false);
   const [translatedBlocks, setTranslatedBlocks] = useState<Array<TextBlock & { translation: string }> | null>(null);
@@ -354,6 +356,7 @@ function ReaderShell() {
 
   async function onPickFile(file: File | undefined) {
     if (!file) return;
+    ocrCacheRef.current.clear();
     setTranslatedPageText(null);
     setPageTextItems([]);
     await saveUploadedPdf(file);
@@ -472,8 +475,10 @@ function ReaderShell() {
           color: "currentColor",
         };
       });
+      const items = result.items.map((item) => item.text);
+      ocrCacheRef.current.set(`${ocrDocumentKey}:${requestedPage}`, { text: result.text, items, blocks });
       setPageText(result.text);
-      setPageTextItems(result.items.map((item) => item.text));
+      setPageTextItems(items);
       setPageBlocks(blocks);
       setPageBlocksPage(requestedPage);
       setTranslatedBlocks(null);
@@ -486,7 +491,7 @@ function ReaderShell() {
     } finally {
       setOcrRunning(false);
     }
-  }, [ocrRunning, page, pageImage, pageImagePage, pageImageSize.height, pageImageSize.width]);
+  }, [ocrDocumentKey, ocrRunning, page, pageImage, pageImagePage, pageImageSize.height, pageImageSize.width]);
 
   useEffect(() => {
     autoOcrPageRef.current = null;
@@ -748,13 +753,11 @@ function ReaderShell() {
           <button type="button" className="mobile-dock-icon" aria-label="Zoom out" onClick={() => setZoom(zoom - 0.1)}><Minus className="size-4" /></button>
           <button type="button" className="mobile-dock-icon" aria-label="Zoom in" onClick={() => setZoom(zoom + 0.1)}><Plus className="size-4" /></button>
           <div className="flex flex-1 items-center justify-center gap-1">
-            <button type="button" className="mobile-dock-icon" aria-label="Previous page" disabled={!canPrev} onClick={() => setPage(page - 1)}><ChevronLeft className="size-5" /></button>
             <label className="flex items-center gap-1 rounded-full bg-bg-subtle px-3 py-1.5 text-sm tabular-nums text-muted">
               <span className="sr-only">Go to page</span>
               <input type="number" inputMode="numeric" min={1} max={Math.max(numPages, 1)} value={pageInput} aria-label="Current page" className="w-9 bg-transparent text-center font-medium text-fg outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" onChange={(event) => { const nextValue = event.target.value; const previousValue = pageInput; setPageInput(nextValue); if (nextValue.length > previousValue.length) { const nextPage = Number(nextValue); if (Number.isFinite(nextPage)) setPage(Math.min(Math.max(1, nextPage), Math.max(numPages, 1))); } }} onBlur={(event) => { const nextPage = Number(event.currentTarget.value); const normalized = Number.isFinite(nextPage) ? Math.min(Math.max(1, nextPage), Math.max(numPages, 1)) : page; setPage(normalized); setPageInput(String(normalized)); }} />
               <span aria-hidden="true">/ {numPages}</span>
             </label>
-            <button type="button" className="mobile-dock-icon" aria-label="Next page" disabled={!canNext} onClick={() => setPage(page + 1)}><ChevronRight className="size-5" /></button>
           </div>
           <span className="w-21 text-end text-xs tabular-nums text-subtle">{Math.round(zoom * 100)}%</span>
         </div>
@@ -834,6 +837,14 @@ function ReaderShell() {
           }}
           onTextItems={setPageTextItems}
           onTextBlocks={(blocks, pageNumber) => {
+            const cachedOcr = ocrCacheRef.current.get(`${ocrDocumentKey}:${pageNumber}`);
+            if (cachedOcr) {
+              setPageText(cachedOcr.text);
+              setPageTextItems(cachedOcr.items);
+              setPageBlocks(cachedOcr.blocks);
+              setPageBlocksPage(pageNumber);
+              return;
+            }
             if (
               pageBlocksPage === pageNumber &&
               pageBlocks.some((block) => block.paragraphSignature?.startsWith("ocr-"))
@@ -854,6 +865,13 @@ function ReaderShell() {
               }).filter((block) => block.translation.trim());
               return next.length ? next : null;
             });
+          }}
+          onSwipePage={(direction) => {
+            const nextPage = page + (direction === "next" ? 1 : -1);
+            if (nextPage >= 1 && nextPage <= numPages) {
+              setPage(nextPage);
+              dismissTransient();
+            }
           }}
           translatedBlocks={translatedBlocks}
           ocrBlocks={pageBlocksPage === page && pageBlocks.some((block) => block.paragraphSignature?.startsWith("ocr-")) ? pageBlocks : []}

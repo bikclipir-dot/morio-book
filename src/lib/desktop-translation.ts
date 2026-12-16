@@ -7,7 +7,15 @@ export type OfflineLanguage = {
   builtin: boolean;
 };
 
-export type PiperLanguage = { code: string; name: string; installed: boolean };
+export type PiperVoice = {
+  id: string;
+  code: string;
+  locale: string;
+  languageName: string;
+  name: string;
+  quality: string;
+  installed: boolean;
+};
 
 export type OfflineDownloadProgress = {
   language: string;
@@ -19,9 +27,9 @@ declare global {
   interface Window {
     morioDesktop?: { isDesktop?: boolean };
     electronAPI?: {
-      synthesizeSpeech: (input: { text: string; language: string; speed: number }) => Promise<{ audioBase64: string; mimeType: string }>;
-      getPiperLanguages: () => Promise<PiperLanguage[]>;
-      downloadPiperLanguage: (language: string) => Promise<void>;
+      synthesizeSpeech: (input: { text: string; language: string; voiceId?: string; speed: number }) => Promise<{ audioBase64: string; mimeType: string }>;
+      getPiperVoices: () => Promise<PiperVoice[]>;
+      downloadPiperVoice: (voiceId: string) => Promise<void>;
       getOfflineLanguages: () => Promise<OfflineLanguage[]>;
       downloadOfflineLanguage: (language: string) => Promise<void>;
       translateOffline: (input: { text: string; sourceLang: string; targetLang: string }) => Promise<{ text: string }>;

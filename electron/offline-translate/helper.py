@@ -161,22 +161,22 @@ def main():
                 source_code = None if source in ("", "auto") else source
                 translated, detected = translate_text(translator, clean_unicode(text).strip(), source_code, target)
                 emit({"id": request_id, "result": {"text": translated, "source": detected, "target": target}})
-            elif method == "piper-languages":
-                from desktop_models import list_piper_languages
-                emit({"id": request_id, "result": list_piper_languages(args.models)})
+            elif method == "piper-voices":
+                from desktop_models import list_piper_voices
+                emit({"id": request_id, "result": list_piper_voices(args.models)})
             elif method == "piper-download":
-                from desktop_models import download_piper_language
-                language_code = params.get("language")
+                from desktop_models import download_piper_voice
+                voice_id = params.get("voiceId")
 
                 def report_piper_progress(done, total):
-                    emit({"event": "progress", "id": request_id, "language": f"piper:{language_code}", "downloaded": done, "total": total})
+                    emit({"event": "progress", "id": request_id, "language": f"piper:{voice_id}", "downloaded": done, "total": total})
 
                 with redirect_stdout(sys.stderr):
-                    download_piper_language(language_code, args.models, report_piper_progress)
-                emit({"id": request_id, "result": {"installed": True, "language": language_code}})
+                    download_piper_voice(voice_id, args.models, report_piper_progress)
+                emit({"id": request_id, "result": {"installed": True, "voiceId": voice_id}})
             elif method == "speech-synthesize":
                 with redirect_stdout(sys.stderr):
-                    result = synthesize_speech(params.get("text"), params.get("language"), params.get("speed", 1.0), args.models)
+                    result = synthesize_speech(params.get("text"), params.get("language"), params.get("speed", 1.0), args.models, params.get("voiceId"))
                 emit({"id": request_id, "result": result})
             else:
                 emit({"id": request_id, "error": {"message": "Unsupported offline engine request."}})

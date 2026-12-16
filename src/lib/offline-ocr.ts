@@ -7,6 +7,7 @@ export const OCR_TOP_OFFSET_PX = 0;
 
 let modelPromise: Promise<OcriaNano> | null = null;
 let wasmPromise: Promise<unknown> | null = null;
+let imageParserPromise: Promise<LiteParse> | null = null;
 
 async function getOcrModel() {
   wasmPromise ??= initWasm({ module_or_path: wasmUrl });
@@ -21,6 +22,21 @@ async function getOcrModel() {
     throw error;
   });
   return modelPromise;
+}
+
+async function getImageParser() {
+  imageParserPromise ??= getOcrModel().then((model) => LiteParse.withOcriaNano({
+    ocrEnabled: true,
+    ocrLanguage: "eng",
+    outputFormat: "json",
+    extractBlocks: true,
+    quiet: true,
+    dpi: 120,
+  }, model)).catch((error: unknown) => {
+    imageParserPromise = null;
+    throw error;
+  });
+  return imageParserPromise;
 }
 
 export type OfflineOcrPart = {
@@ -43,68 +59,6 @@ export type OfflineOcrResult = {
   text: string;
   items: OfflineOcrItem[];
 };
-
-type OcrWorkerResponse = {
-  id: number;
-  result?: OfflineOcrResult;
-  error?: string;
-};
-
-type PendingOcrRequest = {
-  resolve: (result: OfflineOcrResult) => void;
-  reject: (error: Error) => void;
-};
-
-let ocrWorker: Worker | null = null;
-let nextOcrRequestId = 0;
-const pendingOcrRequests = new Map<number, PendingOcrRequest>();
-
-function rejectPendingOcrRequests(error: Error) {
-  for (const request of pendingOcrRequests.values()) request.reject(error);
-  pendingOcrRequests.clear();
-}
-
-function getOcrWorker() {
-  if (ocrWorker) return ocrWorker;
-
-  const worker = new Worker(new URL("./offline-ocr.worker.ts", import.meta.url), { type: "module" });
-  worker.addEventListener("message", (event: MessageEvent<OcrWorkerResponse>) => {
-    const request = pendingOcrRequests.get(event.data.id);
-    if (!request) return;
-    pendingOcrRequests.delete(event.data.id);
-    if (event.data.error) request.reject(new Error(event.data.error));
-    else if (event.data.result) request.resolve(event.data.result);
-    else request.reject(new Error("Offline OCR returned an empty response."));
-  });
-  worker.addEventListener("error", (event) => {
-    const error = new Error(event.message || "Offline OCR worker failed.");
-    worker.terminate();
-    if (ocrWorker === worker) ocrWorker = null;
-    rejectPendingOcrRequests(error);
-  });
-  worker.addEventListener("messageerror", () => {
-    const error = new Error("Offline OCR worker returned an unreadable response.");
-    worker.terminate();
-    if (ocrWorker === worker) ocrWorker = null;
-    rejectPendingOcrRequests(error);
-  });
-  ocrWorker = worker;
-  return worker;
-}
-
-function requestOcr(dataUrl: string, pageWidth: number, pageHeight: number) {
-  const worker = getOcrWorker();
-  const id = ++nextOcrRequestId;
-  return new Promise<OfflineOcrResult>((resolve, reject) => {
-    pendingOcrRequests.set(id, { resolve, reject });
-    try {
-      worker.postMessage({ id, dataUrl, pageWidth, pageHeight });
-    } catch (error) {
-      pendingOcrRequests.delete(id);
-      reject(error instanceof Error ? error : new Error("Offline OCR request could not be sent."));
-    }
-  });
-}
 
 export type OfflineLayoutRegion = {
   left: number;
@@ -153,6 +107,78 @@ export async function segmentPdfPage(source: string | ArrayBuffer, pageNumber: n
   }
 }
 
-export function recognizePageImage(dataUrl: string, pageWidth: number, pageHeight: number) {
-  return requestOcr(dataUrl, pageWidth, pageHeight);
+export async function recognizePageImage(image: Blob, pageWidth: number, pageHeight: number): Promise<OfflineOcrResult> {
+  const parser = await getImageParser();
+  const bytes = new Uint8Array(await image.arrayBuffer());
+  const result = await parser.parse(bytes);
+  const parsedPage = result.pages[0];
+  if (!parsedPage) return { text: "", items: [] };
+
+  const scaleX = pageWidth / Math.max(parsedPage.width, 1);
+  const scaleY = pageHeight / Math.max(parsedPage.height, 1);
+  const lines = parsedPage.textItems.map((item) => {
+    const detectedFontSize = (item.fontSize ?? item.height ?? 12) * scaleY;
+    return {
+      text: item.text.replace(/\s+/g, " ").trim(),
+      left: item.x * scaleX,
+      top: item.y * scaleY + OCR_TOP_OFFSET_PX,
+      width: item.width * scaleX,
+      height: item.height * scaleY,
+      fontSize: Math.max(detectedFontSize * OCR_FONT_SIZE_RATIO, 5),
+    };
+  });
+  const layoutBlocks = (parsedPage as typeof parsedPage & {
+    blocks?: Array<Record<string, unknown>>;
+  }).blocks ?? [];
+  const groups: number[][] = [];
+  const used = new Set<number>();
+
+  for (const block of layoutBlocks) {
+    if (block.kind === "figure" || block.kind === "rule") continue;
+    const indices = block.textItemIndices ?? block.text_item_indices;
+    if (!Array.isArray(indices)) continue;
+    const group = indices.filter((index): index is number =>
+      Number.isInteger(index) && index >= 0 && index < lines.length && Boolean(lines[index]?.text) && !used.has(index),
+    );
+    if (group.length) {
+      group.forEach((index) => used.add(index));
+      groups.push(group);
+    }
+  }
+  lines.forEach((line, index) => {
+    if (line.text && !used.has(index)) groups.push([index]);
+  });
+
+  const items: OfflineOcrItem[] = groups.map((indices) => {
+    const rtl = indices.filter((index) => /[\u0600-\u06ff]/.test(lines[index].text)).length * 2 >= indices.length;
+    const ordered = indices.map((index) => ({ ...lines[index], index })).sort((left, right) => {
+      const verticalDifference = left.top - right.top;
+      if (Math.abs(verticalDifference) > 0.5 * Math.min(left.height, right.height)) return verticalDifference;
+      return rtl ? right.left - left.left : left.left - right.left;
+    });
+    let text = "";
+    for (const line of ordered) {
+      if (!text) text = line.text;
+      else if (/[A-Za-z]-$/.test(text) && /^[a-z]/.test(line.text)) text = text.slice(0, -1) + line.text;
+      else text += ` ${line.text}`;
+    }
+    const left = Math.min(...ordered.map((line) => line.left));
+    const top = Math.min(...ordered.map((line) => line.top));
+    const right = Math.max(...ordered.map((line) => line.left + line.width));
+    const bottom = Math.max(...ordered.map((line) => line.top + line.height));
+    return {
+      text,
+      left,
+      top,
+      width: right - left,
+      height: bottom - top,
+      fontSize: Math.max(5, Math.min(...ordered.map((line) => line.fontSize))),
+      parts: ordered.map((line) => ({
+        text: line.text,
+        rect: { left: line.left, top: line.top, width: line.width, height: line.height },
+        fontSize: line.fontSize,
+      })),
+    };
+  });
+  return { text: items.map((item) => item.text).join("\n\n"), items };
 }

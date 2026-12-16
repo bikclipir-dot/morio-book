@@ -55,9 +55,14 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const speechRate = useSettings((state) => state.speechRate);
+  const persianSpeechEngine = useSettings((state) => state.persianSpeechEngine);
+  const piperVoiceIds = useSettings((state) => state.piperVoiceIds);
   const desktop = isDesktopApp();
   const isPersian = lang === "fa" || lang.startsWith("fa-");
-  const usesAudioElement = isPersian || desktop;
+  const isTinyPersian = isPersian && (!desktop || persianSpeechEngine === "tiny");
+  const piperLanguage = (lang === "auto" ? "en" : lang).slice(0, 2).toLowerCase();
+  const piperVoiceId = piperVoiceIds[piperLanguage];
+  const usesAudioElement = isTinyPersian || desktop;
   const audioRef = useRef<HTMLAudioElement>(null);
 
   useEffect(() => {
@@ -68,7 +73,7 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
     setProgress(null);
     setStatus("Preparing voice…");
 
-    if (isPersian) {
+    if (isTinyPersian) {
       const requestId = Date.now();
       const worker = new Worker("/tiny-ava/worker.js");
       worker.onmessage = (event: MessageEvent<AvaMessage>) => {
@@ -107,7 +112,7 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
         setError("Offline voice engine is not available.");
         return () => { active = false; };
       }
-      void synthesize({ text, language: (lang === "auto" ? "en" : lang).slice(0, 2).toLowerCase(), speed: speechRate })
+      void synthesize({ text, language: piperLanguage, voiceId: piperVoiceId, speed: speechRate })
         .then((result) => {
           if (!active) return;
           const bytes = Uint8Array.from(atob(result.audioBase64), (character) => character.charCodeAt(0));
@@ -146,7 +151,7 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
       active = false;
       speech.cancel();
     };
-  }, [desktop, isPersian, lang, onClose, speechRate, text]);
+  }, [desktop, isTinyPersian, lang, onClose, piperLanguage, piperVoiceId, speechRate, text]);
 
   useEffect(() => {
     if (!audioUrl) return;
