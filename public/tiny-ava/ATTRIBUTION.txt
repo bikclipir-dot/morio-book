@@ -1,0 +1,3 @@
+Powered by tiny-ava v2 (Mehdi Allahyari / OncillaAI)
+Model weights licensed under CC BY 4.0. Source: https://huggingface.co/mehdi-hf/tiny-ava
+Browser inference code: https://github.com/mallahyari/tiny-ava (Apache-2.0)
