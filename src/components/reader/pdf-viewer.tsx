@@ -45,9 +45,10 @@ type PdfViewerProps = {
   onBookmarks?: (bookmarks: PdfBookmark[]) => void;
   onSelection: (payload: SelectionPayload | null) => void;
   onPageText?: (text: string) => void;
-  onPageImage?: (imageDataUrl: string, pageWidth: number, pageHeight: number, pageNumber: number) => void;
+  onPageImage?: (image: Blob, pageWidth: number, pageHeight: number, pageNumber: number) => void;
   onTextItems?: (items: string[]) => void;
   onTextBlocks?: (blocks: TextBlock[], pageNumber: number) => void;
+  onSwipePage?: (direction: "previous" | "next") => void;
   translatedBlocks?: Array<TextBlock & { translation: string }> | null;
   ocrBlocks?: TextBlock[];
   ocrRunning?: boolean;
@@ -67,6 +68,7 @@ export function PdfViewer({
   onPageImage,
   onTextItems,
   onTextBlocks,
+  onSwipePage,
   translatedBlocks,
   ocrBlocks = [],
   ocrRunning = false,
@@ -84,6 +86,8 @@ export function PdfViewer({
   const onBookmarksRef = useRef(onBookmarks);
   const onPageTextRef = useRef(onPageText);
   const onTextItemsRef = useRef(onTextItems);
+  const onPageImageRef = useRef(onPageImage);
+  onPageImageRef.current = onPageImage;
   onNumPagesRef.current = onNumPages;
   onSelectionRef.current = onSelection;
   onBookmarksRef.current = onBookmarks;
@@ -181,6 +185,7 @@ export function PdfViewer({
     const loaded = pdfRef.current;
     if (!loaded || viewWidth < 80) return;
     let cancelled = false;
+    let ocrRenderTask: RenderTask | null = null;
 
     async function renderPage(doc: PDFDocumentProxy) {
       setStatus("loading");
@@ -258,7 +263,28 @@ export function PdfViewer({
           .map((item) => ("str" in item && typeof item.str === "string" ? item.str : ""))
           .filter(Boolean),
       );
-      onPageImage?.(canvas.toDataURL("image/png"), viewport.width, viewport.height, page);
+      const ocrScale = Math.min(1.25, 1400 / Math.max(viewport.width, viewport.height));
+      const ocrViewport = pdfPage.getViewport({ scale: ocrScale });
+      const ocrCanvas = document.createElement("canvas");
+      ocrCanvas.width = Math.max(1, Math.round(ocrViewport.width));
+      ocrCanvas.height = Math.max(1, Math.round(ocrViewport.height));
+      const ocrContext = ocrCanvas.getContext("2d");
+      if (ocrContext) {
+        const ocrTask = pdfPage.render({ canvas: ocrCanvas, canvasContext: ocrContext, viewport: ocrViewport });
+        ocrRenderTask = ocrTask;
+        try {
+          await ocrTask.promise;
+          if (!cancelled) {
+            const image = await new Promise<Blob | null>((resolve) => ocrCanvas.toBlob(resolve, "image/png"));
+            if (image && !cancelled) onPageImageRef.current?.(image, viewport.width, viewport.height, page);
+          }
+        } catch {
+          // Keep the visible PDF usable when its dedicated OCR raster cannot be prepared.
+        } finally {
+          ocrCanvas.width = 0;
+          ocrCanvas.height = 0;
+        }
+      }
       const blocks: TextBlock[] = [];
       let pendingLineBreak = false;
       for (const item of textContent.items) {
@@ -356,6 +382,7 @@ export function PdfViewer({
     return () => {
       cancelled = true;
       renderTaskRef.current?.cancel();
+      ocrRenderTask?.cancel();
     };
   }, [docGen, page, viewWidth]);
 
@@ -428,7 +455,19 @@ export function PdfViewer({
 
   function handlePointerEnd(event: PointerEvent<HTMLDivElement>) {
     selectionPointRef.current = { x: event.clientX, y: event.clientY };
+    const swipe = swipeStartRef.current;
+    const target = event.target as HTMLElement | null;
     handlePointerUp(event);
+    if (event.pointerType === "touch" && swipe?.pointerId === event.pointerId && pointersRef.current.size === 0) {
+      swipeStartRef.current = null;
+      const deltaX = event.clientX - swipe.x;
+      const deltaY = event.clientY - swipe.y;
+      const startsOnControl = Boolean(target?.closest("button, input, select, textarea, [data-no-page-swipe]"));
+      if (!startsOnControl && Math.abs(deltaX) >= 64 && Math.abs(deltaX) > Math.abs(deltaY) * 1.3) {
+        onSwipePage?.(deltaX < 0 ? "next" : "previous");
+      }
+    }
+    if (pointersRef.current.size === 0) swipeStartRef.current = null;
     scheduleSelectionCommit();
   }
 
@@ -452,6 +491,7 @@ export function PdfViewer({
 
   const pinchRef = useRef<{ distance: number; zoom: number } | null>(null);
   const pointersRef = useRef(new Map<number, { x: number; y: number }>());
+  const swipeStartRef = useRef<{ x: number; y: number; pointerId: number } | null>(null);
 
   function handleWheel(event: WheelEvent<HTMLDivElement>) {
     if (!event.ctrlKey) return;
@@ -461,6 +501,9 @@ export function PdfViewer({
 
   function handlePointerDown(event: PointerEvent<HTMLDivElement>) {
     selectionPointRef.current = { x: event.clientX, y: event.clientY };
+    if (event.pointerType === "touch" && pointersRef.current.size === 0) {
+      swipeStartRef.current = { x: event.clientX, y: event.clientY, pointerId: event.pointerId };
+    }
     pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (pointersRef.current.size === 2) {
       const points = [...pointersRef.current.values()];
@@ -492,7 +535,7 @@ export function PdfViewer({
       ref={scrollerRef}
       dir="ltr"
       className={cn("relative min-h-0 flex-1 overflow-auto bg-bg-subtle", className)}
-      style={{ touchAction: "pan-x pan-y", overscrollBehavior: "contain" }}
+      style={{ touchAction: "pan-y", overscrollBehavior: "contain" }}
       onMouseUp={handleMouseUp}
       onWheel={handleWheel}
       onPointerDown={handlePointerDown}
