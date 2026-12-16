@@ -103,7 +103,8 @@ def emit(payload):
 
 def main():
     global protocol_stdout
-    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdin.reconfigure(encoding="utf-8", errors="strict")
+    sys.stdout.reconfigure(encoding="utf-8", errors="strict")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     protocol_stdout = sys.stdout
     parser = argparse.ArgumentParser()
