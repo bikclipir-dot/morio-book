@@ -1,4 +1,5 @@
 offline-translate
-liteparse>=2.23.3,<3
-Pillow
+numpy
+onnxruntime
+piper-tts
 pyinstaller

@@ -8,7 +8,7 @@ from pathlib import Path
 protocol_stdout = None
 
 from offline_translate import Translator
-from desktop_models import recognize_image
+from desktop_models import synthesize_speech
 
 
 OFFLINE_LANGUAGE_NAMES = [
@@ -107,9 +107,9 @@ def main():
                         raise
                     result = translator.translate(text, target=target)
                 emit({"id": request_id, "result": {"text": result.text, "source": result.source, "target": result.target}})
-            elif method == "ocr":
+            elif method == "speech-synthesize":
                 with redirect_stdout(sys.stderr):
-                    result = recognize_image(params.get("imageDataUrl"), params.get("pageWidth"), params.get("pageHeight"), args.models)
+                    result = synthesize_speech(params.get("text"), params.get("language"), params.get("speed", 1.0), args.models)
                 emit({"id": request_id, "result": result})
             else:
                 emit({"id": request_id, "error": {"message": "درخواست موتور آفلاین پشتیبانی نمی‌شود."}})

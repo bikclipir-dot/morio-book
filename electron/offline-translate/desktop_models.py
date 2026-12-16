@@ -1,107 +1,83 @@
 import base64
 import io
+import json
 import re
-from pathlib import Path
+import urllib.parse
+import urllib.request
+import unicodedata
+import wave
+from pathlib import Path, PurePosixPath
+
+PIPER_MANIFEST_URL = "https://huggingface.co/rhasspy/piper-voices/raw/main/voices.json"
+PIPER_FILES_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main/"
 
 
-def _field(value, *names, default=None):
-    for name in names:
-        if isinstance(value, dict) and name in value:
-            return value[name]
-        if hasattr(value, name):
-            return getattr(value, name)
-    return default
-
-
-def recognize_image(data_url, page_width, page_height, model_dir):
-    import os
-    from PIL import Image
-
-    if not isinstance(data_url, str) or not data_url.startswith(("data:image/png;base64,", "data:image/jpeg;base64,")):
-        raise ValueError("تصویر OCR معتبر نیست.")
-    encoded = data_url.split(",", 1)[1]
-    if len(encoded) > 26_700_000:
-        raise ValueError("اندازهٔ تصویر OCR بیش از حد بزرگ است.")
-    image_bytes = base64.b64decode(encoded, validate=True)
-    image = Image.open(io.BytesIO(image_bytes))
-    if image.width * image.height > 40_000_000:
-        raise ValueError("ابعاد تصویر OCR بیش از حد بزرگ است.")
-    image = image.convert("RGB")
-    image_buffer = io.BytesIO()
-    image.save(image_buffer, format="PNG")
-
-    os.environ["LITEPARSE_MODEL_DIR"] = str(Path(model_dir) / "liteparse")
-    from liteparse import LiteParse, models
-
-    models.pull("ocria-nano")
-    parser = LiteParse(ocr_backend="ocria-nano", output_format="json", extract_blocks=True, quiet=True)
+def _download(url, destination):
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.is_file() and destination.stat().st_size:
+        return destination
+    temporary = destination.with_suffix(destination.suffix + ".part")
+    request = urllib.request.Request(url, headers={"User-Agent": "MorioBook/1.0"})
     try:
-        result = parser.parse(image_buffer.getvalue())
-    finally:
-        close = getattr(parser, "close", None)
-        if callable(close):
-            close()
+        with urllib.request.urlopen(request, timeout=60) as response, temporary.open("wb") as output:
+            while chunk := response.read(1024 * 1024):
+                output.write(chunk)
+        temporary.replace(destination)
+        return destination
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
 
-    pages = _field(result, "pages", default=[])
-    parsed_page = pages[0] if pages else None
-    if parsed_page is None:
-        return {"text": "", "items": []}
-    width = float(_field(parsed_page, "width", default=image.width) or image.width)
-    height = float(_field(parsed_page, "height", default=image.height) or image.height)
-    scale_x = float(page_width) / max(width, 1)
-    scale_y = float(page_height) / max(height, 1)
-    lines = []
-    for item in _field(parsed_page, "text_items", "textItems", default=[]) or []:
-        text = re.sub(r"\s+", " ", str(_field(item, "text", default=""))).strip()
-        x = float(_field(item, "x", default=0) or 0) * scale_x
-        y = float(_field(item, "y", default=0) or 0) * scale_y
-        item_width = float(_field(item, "width", default=0) or 0) * scale_x
-        item_height = float(_field(item, "height", default=0) or 0) * scale_y
-        if not text or item_width <= 0 or item_height <= 0:
-            continue
-        detected_font_size = float(_field(item, "font_size", "fontSize", default=item_height) or item_height) * scale_y
-        lines.append({
-            "text": text,
-            "left": x,
-            "top": y,
-            "width": item_width,
-            "height": item_height,
-            "fontSize": max(5.0, min(detected_font_size * 0.8, item_height)),
-        })
 
-    layout_blocks = _field(parsed_page, "blocks", default=[]) or []
-    groups = []
-    used = set()
-    for block in layout_blocks:
-        if _field(block, "kind", default="") in ("figure", "rule"):
+def _catalog(models_root):
+    root = Path(models_root) / "piper"
+    manifest_path = root / "voices.json"
+    if not manifest_path.exists():
+        _download(PIPER_MANIFEST_URL, manifest_path)
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    voices = {}
+    for key, voice in manifest.items():
+        if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", key) or not isinstance(voice, dict):
             continue
-        indexes = _field(block, "text_item_indices", "textItemIndices", default=[])
-        if not isinstance(indexes, (list, tuple)):
+        language = voice.get("language") or {}
+        code = str(language.get("family") or language.get("code", "").split("_")[0]).lower()
+        files = voice.get("files") or {}
+        model = next((file for file in files if file.endswith(".onnx")), None)
+        config = next((file for file in files if file.endswith(".onnx.json")), None)
+        if voice.get("quality") != "medium" or not code or code == "fa" or not model or not config:
             continue
-        group = [index for index in indexes if isinstance(index, int) and 0 <= index < len(lines) and index not in used]
-        if group:
-            used.update(group)
-            groups.append(group)
-    groups.extend([[index] for index, line in enumerate(lines) if line["text"] and index not in used])
+        if any(not isinstance(file, str) or chr(92) in file or PurePosixPath(file).is_absolute() or ".." in PurePosixPath(file).parts for file in (model, config)):
+            continue
+        if code not in voices:
+            voices[code] = {"key": key, "model": model, "config": config}
+    return voices
 
-    items = []
-    for indexes in groups:
-        rtl = sum(bool(re.search(r"[\u0600-\u06ff]", lines[index]["text"])) for index in indexes) * 2 >= len(indexes)
-        ordered = sorted(indexes, key=lambda index: (lines[index]["top"], -lines[index]["left"] if rtl else lines[index]["left"]))
-        combined = ""
-        for index in ordered:
-            text = lines[index]["text"]
-            if not combined:
-                combined = text
-            elif re.search(r"[A-Za-z]-$", combined) and re.match(r"^[a-z]", text):
-                combined = combined[:-1] + text
-            else:
-                combined += " " + text
-        selected = [lines[index] for index in ordered]
-        left = min(line["left"] for line in selected)
-        top = min(line["top"] for line in selected)
-        right = max(line["left"] + line["width"] for line in selected)
-        bottom = max(line["top"] + line["height"] for line in selected)
-        parts = [{"text": line["text"], "rect": {"left": line["left"], "top": line["top"], "width": line["width"], "height": line["height"]}, "fontSize": line["fontSize"]} for line in selected]
-        items.append({"text": combined, "left": left, "top": top, "width": right - left, "height": bottom - top, "fontSize": max(5.0, min(part["fontSize"] for part in parts)), "parts": parts})
-    return {"text": "\n\n".join(item["text"] for item in items), "items": items}
+
+def synthesize_speech(text, language, speed, models_root):
+    if not isinstance(text, str):
+        raise ValueError("متن گفتار باید بین ۱ تا ۱۲۰۰۰ نویسه باشد.")
+    text = "".join(character for character in text if not 0xD800 <= ord(character) <= 0xDFFF)
+    text = unicodedata.normalize("NFKC", text)
+    if not text.strip() or len(text) > 12000:
+        raise ValueError("متن گفتار باید بین ۱ تا ۱۲۰۰۰ نویسه باشد.")
+    if not isinstance(language, str) or not re.fullmatch(r"[a-z]{2,3}", language):
+        raise ValueError("زبان گفتار معتبر نیست.")
+    speed = float(speed)
+    if not 0.5 <= speed <= 2:
+        raise ValueError("سرعت گفتار باید بین ۰٫۵ تا ۲ باشد.")
+    voice = _catalog(models_root).get(language)
+    if not voice:
+        raise ValueError("برای این زبان مدل Piper با کیفیت متوسط موجود نیست.")
+    root = Path(models_root) / "piper" / voice["key"]
+    model_path = _download(PIPER_FILES_URL + urllib.parse.quote(voice["model"], safe="/"), root / Path(voice["model"]).name)
+    _download(PIPER_FILES_URL + urllib.parse.quote(voice["config"], safe="/"), root / Path(voice["config"]).name)
+    from piper_tts import PiperVoice, SynthesisConfig
+    output = io.BytesIO()
+    voice_engine = PiperVoice.load(str(model_path))
+    with wave.open(output, "wb") as wav_output:
+        voice_engine.synthesize_wav(text, wav_output, syn_config=SynthesisConfig(length_scale=1.0 / speed, sentence_silence=0.12))
+    audio = output.getvalue()
+    if len(audio) > 64_000_000:
+        raise ValueError("خروجی گفتار بیش از حد طولانی است؛ متن را کوتاه‌تر کنید.")
+    return {"audioBase64": base64.b64encode(audio).decode("ascii"), "mimeType": "audio/wav"}
