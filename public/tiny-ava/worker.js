@@ -147,17 +147,42 @@ function normalizeText(text) {
   return out.replace(/\s+/g, " ").trim();
 }
 
+function splitLongSegment(segment, maxLength = 64) {
+  const words = segment.trim().split(/\s+/).filter(Boolean);
+  const chunks = [];
+  let current = "";
+  for (const word of words) {
+    const characters = Array.from(word);
+    if (characters.length > maxLength) {
+      if (current) chunks.push(current);
+      current = "";
+      for (let index = 0; index < characters.length; index += maxLength) {
+        const part = characters.slice(index, index + maxLength).join("");
+        if (index + maxLength < characters.length) chunks.push(part);
+        else current = part;
+      }
+      continue;
+    }
+    const next = current ? `${current} ${word}` : word;
+    if (next.length > maxLength) {
+      chunks.push(current);
+      current = word;
+    } else {
+      current = next;
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}
+
 function splitSentences(text) {
   const cleaned = text.replace(/[\s\ufeff]+/g, " ").trim();
   if (!cleaned) return [];
   const raw = cleaned.split(/(?<=[.!؟?…]["')\]»]?)\s+/).map(s => s.trim()).filter(s => /[\p{L}\p{N}]/u.test(s));
-  // Split long sentences (> 95 chars) at commas/semicolons so first audio streams in ~120ms!
   const out = [];
-  for (const s of raw) {
-    if (s.length <= 95) { out.push(s); continue; }
-    const clauses = s.split(/(?<=[،,؛;:—])\s+/).map(c => c.trim()).filter(c => /[\p{L}\p{N}]/u.test(c));
-    if (clauses.length > 1) out.push(...clauses);
-    else out.push(s);
+  for (const sentence of raw) {
+    const clauses = sentence.split(/(?<=[،,؛;:—])\s+/).map(clause => clause.trim()).filter(Boolean);
+    for (const clause of clauses) out.push(...splitLongSegment(clause));
   }
   return out;
 }
@@ -397,7 +422,7 @@ self.onmessage = async (ev) => {
 
       for (let i = 0; i < sents.length; i++) {
         if (cancelledId === id) return;
-        sendStatus(`Streaming chunk ${i + 1} / ${sents.length}...`);
+        sendStatus(`در حال تولید بخش ${i + 1} از ${sents.length}…`);
         const t0 = performance.now();
         const ph = await phonemizeSentence(sents[i]);
         g2pMs += performance.now() - t0;
