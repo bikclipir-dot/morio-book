@@ -5,7 +5,7 @@ import { isDesktopApp } from "@/lib/desktop-translation";
 import { useSettings } from "@/lib/store";
 
 type Props = { text: string; label: string; lang: string; onClose: () => void };
-type AvaMessage = { type: string; id?: number; audio?: Float32Array; sampleRate?: number; message?: string; text?: string };
+type AvaMessage = { type: string; id?: number; index?: number; total?: number; audio?: Float32Array; sampleRate?: number; message?: string; text?: string };
 
 function speechLocale(language: string) {
   const locales: Record<string, string> = { fa: "fa-IR", en: "en-US", ar: "ar-SA", zh: "zh-CN", pt: "pt-BR" };
@@ -74,6 +74,11 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
         if (message.type === "ready") {
           setStatus("در حال تولید گفتار فارسی…");
           worker.postMessage({ type: "speak", id: requestId, text, voice: "parisa", speed: speechRate });
+          return;
+        }
+        if (message.type === "chunk") {
+          const completed = (message.index ?? 0) + 1;
+          setStatus(`بخش ${completed} از ${message.total ?? completed} آماده شد…`);
           return;
         }
         if (message.type === "done" && message.audio && message.sampleRate) {
