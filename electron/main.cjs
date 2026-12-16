@@ -97,6 +97,11 @@ function isLanguageCode(value) {
 }
 
 ipcMain.handle("translation:offline-languages", () => requestOfflineTranslator("languages"));
+ipcMain.handle("speech:piper-languages", () => requestOfflineTranslator("piper-languages"));
+ipcMain.handle("speech:piper-download", (_event, language) => {
+  if (!isLanguageCode(language) || language === "fa") throw new Error("زبان انتخاب‌شده برای Piper معتبر نیست.");
+  return requestOfflineTranslator("piper-download", { language: language.slice(0, 2).toLowerCase() });
+});
 ipcMain.handle("translation:offline-download", (_event, language) => {
   if (!isLanguageCode(language)) throw new Error("زبان انتخاب‌شده معتبر نیست.");
   return requestOfflineTranslator("download", { language });

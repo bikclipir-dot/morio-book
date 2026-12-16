@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { LoaderCircle, Pause, Play, X } from "lucide-react";
+import { LoaderCircle, Pause, Play, SkipBack, SkipForward, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isDesktopApp } from "@/lib/desktop-translation";
 import { useSettings } from "@/lib/store";
@@ -10,6 +10,11 @@ type AvaMessage = { type: string; id?: number; audio?: Float32Array; sampleRate?
 function speechLocale(language: string) {
   const locales: Record<string, string> = { fa: "fa-IR", en: "en-US", ar: "ar-SA", zh: "zh-CN", pt: "pt-BR" };
   return locales[language] ?? language;
+}
+
+function formatTime(seconds: number) {
+  const safeSeconds = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
+  return `${Math.floor(safeSeconds / 60)}:${String(safeSeconds % 60).padStart(2, "0")}`;
 }
 
 function toWav(samples: Float32Array, sampleRate: number) {
@@ -40,6 +45,8 @@ function toWav(samples: Float32Array, sampleRate: number) {
 
 export function SpeechPlayer({ text, label, lang, onClose }: Props) {
   const [playing, setPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
   const [status, setStatus] = useState("در حال آماده‌سازی گفتار…");
   const [error, setError] = useState<string | null>(null);
   const [piperUrl, setPiperUrl] = useState<string | null>(null);
@@ -184,10 +191,18 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
 
   return (
     <>
-      {isPersian || desktop ? <audio ref={audioRef} src={isPersian ? audioUrlRef.current ?? undefined : piperUrl ?? undefined} onEnded={onClose} onPause={() => setPlaying(false)} onPlay={() => setPlaying(true)} /> : null}
-      <div data-translation-ui="" className="fixed inset-x-1/2 bottom-4 z-[55] flex w-[min(94vw,40rem)] -translate-x-1/2 items-center gap-2 rounded-2xl border border-white/15 bg-[var(--header)]/95 px-3 py-2 text-white shadow-[var(--shadow-float)] backdrop-blur-xl" dir="ltr" role="group" aria-label={`${label} speech controls`}>
+      {isPersian || desktop ? <audio ref={audioRef} src={isPersian ? audioUrlRef.current ?? undefined : piperUrl ?? undefined} onLoadedMetadata={(event) => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)} onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)} onEnded={onClose} onPause={() => setPlaying(false)} onPlay={() => setPlaying(true)} /> : null}
+      <div data-translation-ui="" className="fixed inset-x-1/2 bottom-4 z-[55] flex w-[min(94vw,40rem)] -translate-x-1/2 items-center gap-1 rounded-2xl border border-white/15 bg-[var(--header)]/95 px-2 py-2 text-white shadow-[var(--shadow-float)] backdrop-blur-xl" dir="ltr" role="group" aria-label={`${label} speech controls`}>
         <Button variant="ghost" size="icon-sm" aria-label={playing ? "Pause" : "Resume"} onClick={toggle}>{playing ? <Pause className="size-4" /> : <Play className="size-4" />}</Button>
-        <span className="flex-1 text-xs text-white/75">{isPersian ? "خوانش فارسی با Tiny-AVA" : desktop ? "خوانش با Piper" : "در حال خواندن با صدای دستگاه"}</span>
+        {isPersian || desktop ? (
+          <>
+            <Button variant="ghost" size="icon-sm" aria-label="Back 10 seconds" onClick={() => { if (audioRef.current) audioRef.current.currentTime = Math.max(0, audioRef.current.currentTime - 10); }}><SkipBack className="size-4" /></Button>
+            <span className="min-w-9 text-center text-[11px] tabular-nums text-white/70">{formatTime(currentTime)}</span>
+            <input type="range" aria-label="Seek playback" min={0} max={duration || 0} step="0.1" value={Math.min(currentTime, duration || 0)} disabled={!duration} onChange={(event) => { const nextTime = Number(event.target.value); if (audioRef.current) audioRef.current.currentTime = nextTime; setCurrentTime(nextTime); }} className="h-1.5 min-w-0 flex-1 cursor-pointer accent-[var(--accent)] disabled:opacity-50" />
+            <span className="min-w-9 text-center text-[11px] tabular-nums text-white/70">{formatTime(duration)}</span>
+            <Button variant="ghost" size="icon-sm" aria-label="Forward 10 seconds" onClick={() => { const audio = audioRef.current; if (audio && Number.isFinite(audio.duration)) audio.currentTime = Math.min(audio.duration, audio.currentTime + 10); }}><SkipForward className="size-4" /></Button>
+          </>
+        ) : <span className="flex-1 text-xs text-white/75">در حال خواندن با صدای دستگاه</span>}
         <Button variant="ghost" size="icon-sm" aria-label="Close player" onClick={onClose}><X className="size-4" /></Button>
       </div>
     </>
