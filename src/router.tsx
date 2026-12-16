@@ -7,10 +7,10 @@ function AppNotFoundComponent() {
     <main className="flex min-h-dvh items-center justify-center bg-bg px-6 text-center text-fg">
       <div>
         <p className="text-sm font-medium text-subtle">404</p>
-        <h1 className="mt-2 text-2xl font-semibold">صفحه پیدا نشد</h1>
-        <p className="mt-2 text-sm text-subtle">آدرس واردشده وجود ندارد.</p>
+        <h1 className="mt-2 text-2xl font-semibold">Page not found</h1>
+        <p className="mt-2 text-sm text-subtle">This page doesn&apos;t exist.</p>
         <a className="mt-6 inline-flex rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-fg" href="/">
-          بازگشت به صفحه اصلی
+          Back to home
         </a>
       </div>
     </main>

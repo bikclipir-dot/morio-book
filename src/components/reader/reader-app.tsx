@@ -139,13 +139,13 @@ function ReaderShell() {
   const translateWithSelectedEngine = useCallback(async (input: { text: string; sourceLang: string; targetLang: string }) => {
     if (translationEngine === "offline" && isDesktopApp()) {
       if (!window.electronAPI?.translateOffline) {
-        return { ok: false as const, error: "ترجمه آفلاین دسکتاپ آماده نیست." };
+        return { ok: false as const, error: "Offline translation is not available." };
       }
       try {
         const result = await window.electronAPI.translateOffline(input);
         return { ok: true as const, text: result.text };
       } catch (error) {
-        return { ok: false as const, error: error instanceof Error ? error.message : "ترجمه آفلاین انجام نشد." };
+        return { ok: false as const, error: error instanceof Error ? error.message : "Offline translation failed." };
       }
     }
     return translateText(input);
@@ -403,7 +403,7 @@ function ReaderShell() {
         const translatedById = new Map(batch.blocks.map((block) => [block.id, block.text]));
         paragraphTranslations = blocks.map((_block, index) => {
           const translation = translatedById.get(`paragraph-${index}`);
-          if (!translation) throw new Error("پاسخ یکی از بخش‌های ترجمه دریافت نشد.");
+          if (!translation) throw new Error("Part of the translation is missing.");
           return translation.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim();
         });
       }
@@ -641,6 +641,12 @@ function ReaderShell() {
           </Button>
         </div>
 
+        <div className="flex shrink-0 items-center gap-0.5 sm:hidden">
+          <Button variant="ghost" size="icon" aria-label="Open PDF" onClick={() => fileRef.current?.click()}><FileUp className="size-5" /></Button>
+          <Button variant="ghost" size="icon" aria-label={theme === "dark" ? "Light mode" : "Dark mode"} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun className="size-5" /> : <Moon className="size-5" />}</Button>
+          <Button variant="ghost" size="icon" aria-label="Settings" onClick={() => setSettingsOpen(true)}><Settings2 className="size-5" /></Button>
+        </div>
+
         <div className="ms-auto hidden shrink-0 items-center gap-0.5 sm:flex">
           <Button
             variant="ghost"
@@ -737,22 +743,42 @@ function ReaderShell() {
         ) : null}
       </header>
 
-      <div className="reader-mobile-pagebar fixed inset-x-2 bottom-16 z-50 flex items-center gap-0 rounded-2xl border border-white/15 bg-[var(--header)]/90 p-1.5 text-white shadow-[var(--shadow-float)] backdrop-blur-2xl sm:hidden" dir="ltr">
-        <Button className="min-w-0 flex-1" variant="ghost" size="icon-sm" aria-label="Previous page" disabled={!canPrev} onClick={() => setPage(page - 1)}><ChevronLeft className="size-4" /></Button>
-        <label className="flex min-w-0 flex-[2] items-center justify-center gap-1 text-xs tabular-nums text-muted"><span className="sr-only">Go to page</span><input type="number" min={1} max={Math.max(numPages, 1)} value={pageInput} aria-label="Current page" className="w-8 bg-transparent text-center text-xs text-white outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" onChange={(event) => { const nextValue = event.target.value; const previousValue = pageInput; setPageInput(nextValue); if (nextValue.length > previousValue.length) { const nextPage = Number(nextValue); if (Number.isFinite(nextPage)) setPage(Math.min(Math.max(1, nextPage), Math.max(numPages, 1))); } }} onBlur={(event) => { const nextPage = Number(event.currentTarget.value); const normalized = Number.isFinite(nextPage) ? Math.min(Math.max(1, nextPage), Math.max(numPages, 1)) : page; setPage(normalized); setPageInput(String(normalized)); }} /><span aria-hidden="true">/ {numPages}</span></label>
-        <Button className="min-w-0 flex-1" variant="ghost" size="icon-sm" aria-label="Next page" disabled={!canNext} onClick={() => setPage(page + 1)}><ChevronRight className="size-4" /></Button>
-        <Button className="min-w-0 flex-1" variant="ghost" size="icon-sm" aria-label="Zoom out" onClick={() => setZoom(zoom - 0.1)}><Minus className="size-4" /></Button><span className="w-10 shrink-0 text-center text-[10px] tabular-nums text-muted">{Math.round(zoom * 100)}%</span><Button className="min-w-0 flex-1" variant="ghost" size="icon-sm" aria-label="Zoom in" onClick={() => setZoom(zoom + 0.1)}><Plus className="size-4" /></Button>
-      </div>
-      <div className="reader-mobile-dock fixed inset-x-2 bottom-2 z-40 flex items-center gap-1 rounded-2xl border border-white/15 bg-[var(--header)]/90 p-1.5 text-white shadow-[var(--shadow-float)] backdrop-blur-2xl sm:hidden" dir="ltr">
-
-        <Button className="min-w-0 flex-1" variant="ghost" size="icon-sm" aria-label={ocrRunning ? "ocr" : "Group text by paragraph layout"} aria-busy={ocrRunning} title={ocrRunning ? "ocr" : "Group text by paragraph layout"} disabled={ocrRunning || !pageImage || pageImagePage !== page} onClick={() => void runPageOcr()}>{ocrRunning ? <LoaderCircle className="size-4 animate-spin" /> : <ScanText className="size-4" />}</Button>
-  <Button className="min-w-0 flex-1" variant="ghost" size="icon-sm" aria-label={translatedBlocks ? "Restore original" : "Translate page"} disabled={pageTranslating || (!translatedBlocks && !pageBlocks.length)} onClick={() => void translateWholePage()}>{pageTranslating ? <LoaderCircle className="size-4 animate-spin" /> : translatedPageText ? <RotateCcw className="size-4" /> : <Languages className="size-4" />}</Button>
-        <Button className="min-w-0 flex-1" variant="ghost" size="icon-sm" aria-label="Read whole page" disabled={loading || !(translatedPageText?.trim() || pageBlocks.length || pageText.trim())} onClick={() => speakText((translatedPageText && translatedPageText.trim()) || pageBlocks.map((block) => block.text).join("\\n\\n") || pageText, "Whole page", translatedPageText ? targetLang : sourceLang)}><Volume2 className="size-4" /></Button>
-        <Button className="min-w-0 flex-1" variant="ghost" size="icon-sm" aria-label="Open another PDF" onClick={() => fileRef.current?.click()}><FileUp className="size-4" /></Button>
-        <Button className="min-w-0 flex-1" variant="ghost" size="icon-sm" aria-label={theme === "dark" ? "Light mode" : "Dark mode"} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}</Button>
-        <Button className="min-w-0 flex-1" variant="ghost" size="icon-sm" aria-label="Settings" onClick={() => setSettingsOpen(true)}><Settings2 className="size-4" /></Button>
-        {bookmarks.length ? <Button className="min-w-0 flex-1" variant="ghost" size="icon-sm" aria-label="Show bookmarks" onClick={() => setMobileBookmarksOpen(true)}><Bookmark className="size-4" /></Button> : <span />}
-      </div>
+      <nav className="mobile-dock fixed inset-x-0 bottom-0 z-40 flex flex-col border-t border-border bg-elevated/95 text-fg backdrop-blur-xl sm:hidden" dir="ltr" aria-label="Reader controls">
+        <div className="flex items-center gap-1 border-b border-border px-2 py-1">
+          <button type="button" className="mobile-dock-icon" aria-label="Zoom out" onClick={() => setZoom(zoom - 0.1)}><Minus className="size-4" /></button>
+          <button type="button" className="mobile-dock-icon" aria-label="Zoom in" onClick={() => setZoom(zoom + 0.1)}><Plus className="size-4" /></button>
+          <div className="flex flex-1 items-center justify-center gap-1">
+            <button type="button" className="mobile-dock-icon" aria-label="Previous page" disabled={!canPrev} onClick={() => setPage(page - 1)}><ChevronLeft className="size-5" /></button>
+            <label className="flex items-center gap-1 rounded-full bg-bg-subtle px-3 py-1.5 text-sm tabular-nums text-muted">
+              <span className="sr-only">Go to page</span>
+              <input type="number" inputMode="numeric" min={1} max={Math.max(numPages, 1)} value={pageInput} aria-label="Current page" className="w-9 bg-transparent text-center font-medium text-fg outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" onChange={(event) => { const nextValue = event.target.value; const previousValue = pageInput; setPageInput(nextValue); if (nextValue.length > previousValue.length) { const nextPage = Number(nextValue); if (Number.isFinite(nextPage)) setPage(Math.min(Math.max(1, nextPage), Math.max(numPages, 1))); } }} onBlur={(event) => { const nextPage = Number(event.currentTarget.value); const normalized = Number.isFinite(nextPage) ? Math.min(Math.max(1, nextPage), Math.max(numPages, 1)) : page; setPage(normalized); setPageInput(String(normalized)); }} />
+              <span aria-hidden="true">/ {numPages}</span>
+            </label>
+            <button type="button" className="mobile-dock-icon" aria-label="Next page" disabled={!canNext} onClick={() => setPage(page + 1)}><ChevronRight className="size-5" /></button>
+          </div>
+          <span className="w-21 text-end text-xs tabular-nums text-subtle">{Math.round(zoom * 100)}%</span>
+        </div>
+        <div className="flex items-stretch px-1 pt-1">
+          <button type="button" className="mobile-dock-tab" aria-busy={ocrRunning} disabled={ocrRunning || !pageImage || pageImagePage !== page} onClick={() => void runPageOcr()}>
+            {ocrRunning ? <LoaderCircle className="size-5 animate-spin" /> : <ScanText className="size-5" />}
+            <span>Scan</span>
+          </button>
+          <button type="button" className="mobile-dock-tab" data-active={translatedPageText ? "" : undefined} disabled={pageTranslating || (!translatedBlocks && !pageBlocks.length)} onClick={() => void translateWholePage()}>
+            {pageTranslating ? <LoaderCircle className="size-5 animate-spin" /> : translatedPageText ? <RotateCcw className="size-5" /> : <Languages className="size-5" />}
+            <span>{translatedPageText ? "Original" : "Translate"}</span>
+          </button>
+          <button type="button" className="mobile-dock-tab" disabled={loading || !(translatedPageText?.trim() || pageBlocks.length || pageText.trim())} onClick={() => speakText((translatedPageText && translatedPageText.trim()) || pageBlocks.map((block) => block.text).join("\n\n") || pageText, "Whole page", translatedPageText ? targetLang : sourceLang)}>
+            <Volume2 className="size-5" />
+            <span>Listen</span>
+          </button>
+          {bookmarks.length ? (
+            <button type="button" className="mobile-dock-tab" onClick={() => setMobileBookmarksOpen(true)}>
+              <Bookmark className="size-5" />
+              <span>Contents</span>
+            </button>
+          ) : null}
+        </div>
+      </nav>
 
       {mobileBookmarksOpen && bookmarks.length ? (
         <div className="fixed inset-0 z-[60] flex flex-col bg-bg p-4 sm:hidden" aria-label="PDF bookmarks">
@@ -765,7 +791,7 @@ function ReaderShell() {
       ) : null}
 
       <div
-        className="flex min-h-0 flex-1 flex-col md:flex-row"
+        className="flex min-h-0 flex-1 flex-col pb-[calc(7.25rem+env(safe-area-inset-bottom))] sm:pb-0 md:flex-row"
       >
         {bookmarks.length ? (
           <aside className={cn("relative hidden min-h-0 shrink-0 flex-col border-b border-border bg-elevated/40 md:flex md:h-full md:border-b-0 md:border-e", bookmarksOpen ? "md:w-64" : "md:w-10")} aria-label="PDF bookmarks">
@@ -1179,7 +1205,7 @@ function SettingsDialog({
                     variant="ghost"
                     size="icon-sm"
                     onClick={() => setZoom(zoom - 0.1)}
-                    aria-label="کوچ��‌نمایی"
+                    aria-label="Zoom out"
                   >
                     <Minus className="size-4" />
                   </Button>

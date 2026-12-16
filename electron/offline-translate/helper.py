@@ -1,23 +1,32 @@
 import argparse
 import json
+import re
 import sys
 import unicodedata
 from contextlib import redirect_stdout
 from pathlib import Path
 
-protocol_stdout = None
-
 from offline_translate import Translator
 from desktop_models import synthesize_speech
 
+protocol_stdout = None
 
 OFFLINE_LANGUAGE_NAMES = [
-    ("en", "انگلیسی"), ("fa", "فارسی"), ("ar", "عربی"), ("tr", "ترکی"),
-    ("fr", "فرانسوی"), ("de", "آلمانی"), ("es", "اسپانیایی"), ("ru", "روسی"),
-    ("zh", "چینی"), ("ja", "ژاپنی"), ("ko", "کره‌ای"), ("it", "ایتالیایی"),
-    ("pt", "پرتغالی"), ("hi", "هندی"), ("ur", "اردو"), ("ku", "کردی"),
-    ("az", "آذربایجانی"), ("nl", "هلندی"), ("pl", "لهستانی"),
+    ("en", "English"), ("fa", "Persian"), ("ar", "Arabic"), ("tr", "Turkish"),
+    ("fr", "French"), ("de", "German"), ("es", "Spanish"), ("ru", "Russian"),
+    ("zh", "Chinese"), ("ja", "Japanese"), ("ko", "Korean"), ("it", "Italian"),
+    ("pt", "Portuguese"), ("hi", "Hindi"), ("ur", "Urdu"), ("ku", "Kurdish"),
+    ("az", "Azerbaijani"), ("nl", "Dutch"), ("pl", "Polish"),
 ]
+UNSUPPORTED_OFFLINE = {"ku", "az"}
+
+# The on-device models are trained on single sentences and stop decoding after ~72 tokens,
+# so long input must be split into short segments before translation.
+MAX_SEGMENT_WORDS = 28
+SENTENCE_SPLIT = re.compile(r"(?<=[.!?؟…。！？])\s+")
+CLAUSE_SPLIT = re.compile(r"(?<=[،؛;,:])\s+")
+ARABIC_TO_PERSIAN = str.maketrans({"ي": "ی", "ى": "ی", "ك": "ک", "ة": "ه", "ـ": ""})
+ARABIC_DIACRITICS = re.compile(r"[\u064B-\u065F\u0670]")
 
 
 def clean_unicode(value):
@@ -30,8 +39,60 @@ def clean_unicode(value):
     return value
 
 
-def normalize_persian_unicode(text):
-    return unicodedata.normalize("NFKC", text).translate(str.maketrans({"ي": "ی", "ى": "ی", "ك": "ک", "ـ": ""}))
+def normalize_text(text, persian):
+    text = unicodedata.normalize("NFKC", text)
+    if persian:
+        text = ARABIC_DIACRITICS.sub("", text.translate(ARABIC_TO_PERSIAN))
+    return text
+
+
+def split_long(piece):
+    words = piece.split()
+    if len(words) <= MAX_SEGMENT_WORDS:
+        return [piece]
+    return [" ".join(words[i:i + MAX_SEGMENT_WORDS]) for i in range(0, len(words), MAX_SEGMENT_WORDS)]
+
+
+def segment_paragraph(paragraph):
+    segments = []
+    for sentence in SENTENCE_SPLIT.split(paragraph):
+        sentence = sentence.strip()
+        if not sentence:
+            continue
+        if len(sentence.split()) <= MAX_SEGMENT_WORDS:
+            segments.append(sentence)
+            continue
+        buffer = ""
+        for clause in CLAUSE_SPLIT.split(sentence):
+            candidate = f"{buffer} {clause}".strip()
+            if buffer and len(candidate.split()) > MAX_SEGMENT_WORDS:
+                segments.extend(split_long(buffer))
+                buffer = clause
+            else:
+                buffer = candidate
+        if buffer:
+            segments.extend(split_long(buffer))
+    return segments
+
+
+def paragraphs_of(text):
+    """PDF text keeps hard line wraps; join them so each paragraph is translated as prose."""
+    blocks = re.split(r"\n\s*\n", text.replace("\r\n", "\n"))
+    return [re.sub(r"\s+", " ", block).strip() for block in blocks if block.strip()]
+
+
+def translate_text(translator, text, source, target):
+    if source is None:
+        source = translator.detect(text)
+    text = normalize_text(text, source == "fa")
+    if source == target:
+        return text, source
+    translated_paragraphs = []
+    for paragraph in paragraphs_of(text):
+        parts = [translator.translate(segment, target=target, source=source).text.strip()
+                 for segment in segment_paragraph(paragraph)]
+        translated_paragraphs.append(" ".join(part for part in parts if part))
+    return "\n\n".join(translated_paragraphs), source
 
 
 def emit(payload):
@@ -55,7 +116,7 @@ def main():
         try:
             request = json.loads(raw_line)
             if not isinstance(request, dict):
-                raise ValueError("درخواست ترجمه معتبر نیست.")
+                raise ValueError("Invalid request.")
             request_id = request.get("id")
             method = request.get("method")
             params = request.get("params") or {}
@@ -71,7 +132,7 @@ def main():
                         "name": name,
                         "installed": code == "en" or code in installed,
                         "downloadSize": 0 if code == "en" else 50_000_000,
-                        "supported": code != "ku",
+                        "supported": code not in UNSUPPORTED_OFFLINE,
                         "builtin": code == "en",
                     }
                     for code, name in OFFLINE_LANGUAGE_NAMES
@@ -90,23 +151,16 @@ def main():
                 target = params.get("targetLang")
                 source = params.get("sourceLang")
                 if not isinstance(text, str) or not text.strip():
-                    raise ValueError("متن برای ترجمه معتبر نیست.")
-                text = clean_unicode(text)
+                    raise ValueError("Text to translate is empty.")
                 if not isinstance(target, str) or not target.strip():
-                    raise ValueError("زبان مقصد برای ترجمه معتبر نیست.")
+                    raise ValueError("Invalid target language.")
                 if source is not None and not isinstance(source, str):
-                    raise ValueError("زبان مبدا برای ترجمه معتبر نیست.")
-                text = normalize_persian_unicode(text).strip()
+                    raise ValueError("Invalid source language.")
                 target = target.strip()
-                source = source.strip().lower() if source else "auto"
+                source = (source or "auto").strip().lower()
                 source_code = None if source in ("", "auto") else source
-                try:
-                    result = translator.translate(text, target=target, source=source_code)
-                except Exception as error:
-                    if source_code != "fa" or "Unable to cast Python instance" not in str(error):
-                        raise
-                    result = translator.translate(text, target=target)
-                emit({"id": request_id, "result": {"text": result.text, "source": result.source, "target": result.target}})
+                translated, detected = translate_text(translator, clean_unicode(text).strip(), source_code, target)
+                emit({"id": request_id, "result": {"text": translated, "source": detected, "target": target}})
             elif method == "piper-languages":
                 from desktop_models import list_piper_languages
                 emit({"id": request_id, "result": list_piper_languages(args.models)})
@@ -125,7 +179,7 @@ def main():
                     result = synthesize_speech(params.get("text"), params.get("language"), params.get("speed", 1.0), args.models)
                 emit({"id": request_id, "result": result})
             else:
-                emit({"id": request_id, "error": {"message": "درخواست موتور آفلاین پشتیبانی نمی‌شود."}})
+                emit({"id": request_id, "error": {"message": "Unsupported offline engine request."}})
         except Exception as error:
             emit({"id": request.get("id") if isinstance(request, dict) else None, "error": {"message": str(error)}})
 
