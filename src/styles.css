@@ -421,8 +421,7 @@
   padding: 0;
   background: color-mix(in srgb, var(--translation-paper) 94%, var(--accent));
   color: var(--translation-ink);
-  font-family: "Kawkab Mono", "roboto", "Noto Sans Mono", monospace;
-  font-variant-ligatures: none;
+  font-family: "Vazirmatn", sans-serif;
   white-space: pre;
   user-select: text;
 }
@@ -458,8 +457,7 @@
   background: color-mix(in srgb, var(--translation-paper) 94%, var(--accent));
   box-decoration-break: clone;
   color: var(--translation-ink) !important;
-  font-family: "Kawkab Mono", "roboto", "Noto Sans Mono", monospace !important;
-  font-variant-ligatures: none;
+  font-family: "Vazirmatn", sans-serif !important;
   font-style: normal !important;
   font-weight: 400 !important;
   -webkit-box-decoration-break: clone;

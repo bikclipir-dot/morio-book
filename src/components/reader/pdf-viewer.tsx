@@ -35,7 +35,7 @@ export type TextBlock = {
   color: string;
 };
 
-const MONO_TRANSLATION_FONT = '"Kawkab Mono", "roboto", "Noto Sans Mono", monospace';
+const MONO_OCR_FONT = '"Kawkab Mono", "roboto", "Noto Sans Mono", monospace';
 const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 function countGraphemes(text: string) {
@@ -69,9 +69,9 @@ function distributeTranslationByLine(translation: string, sourceWeights: number[
   return chunks;
 }
 
-function fitMonospaceFontSize(text: string, width: number, height: number, fitHeight = true) {
+function fitFontSize(text: string, width: number, height: number, fontFamily: string, fitHeight = true) {
   const context = document.createElement("canvas").getContext("2d");
-  if (context) context.font = `100px ${MONO_TRANSLATION_FONT}`;
+  if (context) context.font = `100px ${fontFamily}`;
   const fontSize = context
     ? width / Math.max(context.measureText(text).width / 100, 0.01)
     : width / Math.max(1, countGraphemes(text));
@@ -360,11 +360,28 @@ export function PdfViewer({
           width: right - left,
           height: Math.max(bottom - top, fontSize * 1.25),
         };
-        const signature = `${item.fontName}:${Math.round(fontSize)}:${style?.fontFamily ?? "sans-serif"}`;
         const previous = blocks[blocks.length - 1];
         const currentSignature = `${item.fontName}:${style?.fontFamily ?? "sans-serif"}:${Math.round(fontSize)}`;
         const styleMatches = previous?.paragraphSignature === currentSignature;
-        const paragraphBoundary = Boolean(previous && !styleMatches && pendingLineBreak);
+        const previousLine = previous?.parts?.at(-1);
+        const previousLineCenter = previousLine ? previousLine.rect.top + previousLine.rect.height / 2 : 0;
+        const currentLineCenter = rect.top + rect.height / 2;
+        const lineDistance = previousLine ? Math.abs(currentLineCenter - previousLineCenter) : 0;
+        const sameLine = Boolean(previousLine && lineDistance <= Math.max(fontSize, previous?.fontSize ?? fontSize) * 0.55);
+        const previousRight = previousLine ? previousLine.rect.left + previousLine.rect.width : 0;
+        const currentRight = rect.left + rect.width;
+        const horizontalGap = previousLine
+          ? Math.max(0, rect.left - previousRight, previousLine.rect.left - currentRight)
+          : 0;
+        const previousBottom = previousLine ? previousLine.rect.top + previousLine.rect.height : 0;
+        const verticalGap = previousLine
+          ? Math.max(0, rect.top - previousBottom, previousLine.rect.top - (rect.top + rect.height))
+          : 0;
+        const distantText = Boolean(previousLine && (
+          (sameLine && horizontalGap > Math.max(fontSize * 1.5, 10)) ||
+          (!sameLine && verticalGap > Math.max(fontSize * 0.65, 6))
+        ));
+        const paragraphBoundary = Boolean(previous && ((!styleMatches && pendingLineBreak) || distantText));
         const sameParagraph = previous && !paragraphBoundary;
         if (sameParagraph) {
           previous.text = `${previous.text} ${item.str}`.replace(/\s+/g, " ").trim();
@@ -382,7 +399,7 @@ export function PdfViewer({
           };
           previous.parts ??= [{ text: previous.text, rect: previous.rect }];
           const lastPart = previous.parts.at(-1);
-          if (pendingLineBreak || !lastPart) {
+          if (pendingLineBreak || !sameLine || !lastPart) {
             previous.parts.push({ text: item.str.trim(), rect });
           } else {
             lastPart.text = `${lastPart.text} ${item.str}`.replace(/\s+/g, " ").trim();
@@ -459,10 +476,7 @@ export function PdfViewer({
 
     let cancelled = false;
     const applyTranslations = async () => {
-      await Promise.all([
-        document.fonts.load('100px "Kawkab Mono"'),
-        document.fonts.load('100px roboto'),
-      ]);
+      await document.fonts.load('100px "Vazirmatn"');
       if (cancelled) return;
 
       const spans = Array.from(textLayer.querySelectorAll<HTMLElement>("span"));
@@ -537,7 +551,7 @@ export function PdfViewer({
           line.spans.forEach((span) => assignedSpans.add(span));
           const lineWidth = line.bounds.width / scale;
           const lineHeight = line.bounds.height / scale;
-          const fontSize = fitMonospaceFontSize(text, lineWidth, lineHeight);
+          const fontSize = fitFontSize(text, lineWidth, lineHeight, '"Vazirmatn", sans-serif');
           const translatedLine = document.createElement("span");
           translatedLine.className = "translated-text-span translated-text-line";
           translatedLine.textContent = text;
@@ -550,7 +564,7 @@ export function PdfViewer({
             height: `${lineHeight}px`,
             fontSize: `${fontSize}px`,
             lineHeight: `${lineHeight}px`,
-            fontFamily: MONO_TRANSLATION_FONT,
+            fontFamily: '"Vazirmatn", sans-serif',
             whiteSpace: "pre",
             overflow: "hidden",
             transform: "none",
@@ -762,7 +776,7 @@ export function PdfViewer({
               if (!text.trim()) return null;
               const width = Math.max(line.rect.width, 1);
               const height = Math.max(line.rect.height, 1);
-              const fontSize = fitMonospaceFontSize(text, width, height, false);
+              const fontSize = fitFontSize(text, width, height, '"Vazirmatn", sans-serif', false);
 
               return (
                 <span
@@ -777,7 +791,7 @@ export function PdfViewer({
                     height,
                     lineHeight: `${height}px`,
                     fontSize,
-                    fontFamily: MONO_TRANSLATION_FONT,
+                    fontFamily: '"Vazirmatn", sans-serif',
                   }}
                 >
                   {text}
@@ -796,7 +810,7 @@ export function PdfViewer({
                   const lineText = line.text.trim();
                   const lineWidth = Math.max(line.rect.width, 1);
                   const lineHeight = Math.max(line.rect.height, 1);
-                  const fittedFontSize = fitMonospaceFontSize(lineText, lineWidth, lineHeight, false);
+                  const fittedFontSize = fitFontSize(lineText, lineWidth, lineHeight, MONO_OCR_FONT, false);
                   return (
                     <span
                       key={`${block.paragraphSignature ?? blockIndex}-${lineIndex}`}
