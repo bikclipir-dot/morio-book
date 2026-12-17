@@ -406,10 +406,9 @@
   z-index: 3;
   box-sizing: border-box;
   overflow: hidden;
-  padding: 0.12em 0.28em;
+  padding: 0 0.28em;
   background: color-mix(in srgb, var(--translation-paper) 94%, var(--accent));
   color: var(--translation-ink);
-  line-height: 1.35;
   font-family: "Vazirmatn", sans-serif;
   white-space: nowrap;
   user-select: text;
