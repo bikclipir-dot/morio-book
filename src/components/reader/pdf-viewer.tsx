@@ -566,7 +566,6 @@ export function PdfViewer({
             lineHeight: `${lineHeight}px`,
             fontFamily: '"Vazirmatn", sans-serif',
             whiteSpace: "pre",
-            overflow: "hidden",
             transform: "none",
           });
           textLayer.appendChild(translatedLine);
