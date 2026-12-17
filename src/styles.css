@@ -435,6 +435,21 @@
   visibility: hidden;
 }
 
+.textLayer.native-translation-active span:not(.translated-text-span) {
+  visibility: hidden;
+}
+
+.textLayer .translated-text-span {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--translation-paper) 94%, var(--accent));
+  box-decoration-break: clone;
+  color: var(--translation-ink) !important;
+  font-family: "Vazirmatn", sans-serif !important;
+  font-style: normal !important;
+  font-weight: 400 !important;
+  -webkit-box-decoration-break: clone;
+}
+
 .textLayer {
   position: absolute;
   inset: 0;

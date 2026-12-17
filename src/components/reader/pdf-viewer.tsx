@@ -97,6 +97,7 @@ export function PdfViewer({
   onTextBlocksRef.current = onTextBlocks;
 
   const [status, setStatus] = useState<"empty" | "loading" | "ready" | "error">("empty");
+  const [textLayerRevision, setTextLayerRevision] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [pageSize, setPageSize] = useState({ width: 396, height: 612 });
   const [fitScale, setFitScale] = useState(1);
@@ -374,6 +375,7 @@ export function PdfViewer({
       });
       await textLayer.render();
       if (!cancelled) {
+        setTextLayerRevision((revision) => revision + 1);
         setStatus("ready");
       }
     }
@@ -386,6 +388,113 @@ export function PdfViewer({
     };
   }, [docGen, page, viewWidth]);
 
+
+  useEffect(() => {
+    const textLayer = textLayerRef.current;
+    const pageElement = pageRef.current;
+    if (!textLayer || !pageElement) return;
+
+    const spans = Array.from(textLayer.querySelectorAll<HTMLElement>("span"));
+    for (const span of spans) {
+      const originalText = span.dataset.originalText;
+      const originalStyle = span.dataset.originalStyle;
+      if (originalText !== undefined) span.textContent = originalText;
+      if (originalStyle !== undefined) {
+        if (originalStyle) span.setAttribute("style", originalStyle);
+        else span.removeAttribute("style");
+      }
+      delete span.dataset.originalText;
+      delete span.dataset.originalStyle;
+      span.classList.remove("translated-text-span");
+      span.removeAttribute("aria-label");
+      span.removeAttribute("dir");
+    }
+    textLayer.classList.remove("native-translation-active");
+
+    if (!translatedBlocks?.length || ocrBlocks.length) return;
+
+    const pageBounds = pageElement.getBoundingClientRect();
+    const scale = pageBounds.width / Math.max(pageSize.width, 1);
+    const assignedSpans = new Set<HTMLElement>();
+    const sourceTexts = spans.map((span) => span.textContent ?? "");
+    const normalizeSource = (text: string) => text.normalize("NFKC").replace(/\s/gu, "");
+    let sourceSpanCursor = 0;
+    textLayer.classList.add("native-translation-active");
+
+    for (const block of translatedBlocks) {
+      const translationTokens = block.translation.match(/\S+\s*/gu) ?? [];
+      if (!translationTokens.length) continue;
+
+      let matchingSpans: HTMLElement[] = [];
+      const targetSource = normalizeSource(block.text);
+      for (let start = sourceSpanCursor; start < spans.length && targetSource; start += 1) {
+        let accumulatedSource = "";
+        for (let end = start; end < spans.length; end += 1) {
+          accumulatedSource += normalizeSource(sourceTexts[end]);
+          if (accumulatedSource === targetSource) {
+            matchingSpans = spans.slice(start, end + 1).filter((span) => !assignedSpans.has(span));
+            sourceSpanCursor = end + 1;
+            break;
+          }
+          if (accumulatedSource.length >= targetSource.length) break;
+        }
+        if (matchingSpans.length) break;
+      }
+
+      if (!matchingSpans.length) {
+        const left = pageBounds.left + block.rect.left * scale;
+        const top = pageBounds.top + block.rect.top * scale;
+        const right = left + block.rect.width * scale;
+        const bottom = top + block.rect.height * scale;
+        matchingSpans = spans.filter((span) => {
+          if (assignedSpans.has(span)) return false;
+          const bounds = span.getBoundingClientRect();
+          const centerX = bounds.left + bounds.width / 2;
+          const centerY = bounds.top + bounds.height / 2;
+          return centerX >= left - scale && centerX <= right + scale && centerY >= top - scale && centerY <= bottom + scale;
+        });
+      }
+      if (!matchingSpans.length) continue;
+
+      const weights = matchingSpans.map((span) => {
+        const sourceText = span.dataset.originalText ?? span.textContent ?? "";
+        span.dataset.originalText = sourceText;
+        span.dataset.originalStyle ??= span.getAttribute("style") ?? "";
+        const sourceBounds = span.getBoundingClientRect();
+        const transform = new DOMMatrixReadOnly(getComputedStyle(span).transform);
+        const horizontalScale = Math.hypot(transform.a, transform.b) || 1;
+        span.style.width = `${sourceBounds.width / (scale * horizontalScale)}px`;
+        span.style.overflow = "hidden";
+        assignedSpans.add(span);
+        return Math.max(1, Array.from(sourceText.replace(/\s/gu, "")).length);
+      });
+      const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+      const translatedLength = Array.from(block.translation).length;
+      const chunks = matchingSpans.map(() => "");
+      let consumedLength = 0;
+      for (const token of translationTokens) {
+        const midpoint = (consumedLength + Array.from(token).length / 2) / Math.max(translatedLength, 1);
+        let cumulativeWeight = 0;
+        let targetIndex = weights.length - 1;
+        for (let index = 0; index < weights.length; index += 1) {
+          cumulativeWeight += weights[index];
+          if (midpoint <= cumulativeWeight / totalWeight) {
+            targetIndex = index;
+            break;
+          }
+        }
+        chunks[targetIndex] += token;
+        consumedLength += Array.from(token).length;
+      }
+
+      matchingSpans.forEach((span, index) => {
+        span.textContent = chunks[index];
+        span.classList.add("translated-text-span");
+        span.setAttribute("aria-label", chunks[index]);
+        span.setAttribute("dir", "auto");
+      });
+    }
+  }, [ocrBlocks.length, pageSize, textLayerRevision, translatedBlocks]);
 
   const selectionPointRef = useRef({ x: 0, y: 0 });
   const selectionFrameRef = useRef<number | null>(null);
@@ -567,9 +676,9 @@ export function PdfViewer({
           <canvas ref={canvasRef} className={cn("pdf-canvas block h-full w-full", pdfDarkMode && "pdf-canvas-dark")} />
           <div
             ref={textLayerRef}
-            className={cn("textLayer", translatedBlocks?.length && "translated-source-hidden")}
+            className={cn("textLayer", translatedBlocks?.length && ocrBlocks.length > 0 && "translated-source-hidden")}
           />
-          {translatedBlocks?.map((block, index) => {
+          {ocrBlocks.length > 0 && translatedBlocks?.map((block, index) => {
             const blockWidth = Math.max(block.rect.width, 24);
             const originalFontSize = Math.max(block.fontSize, 10);
             const estimatedWidth = block.translation.length * originalFontSize * 0.56;

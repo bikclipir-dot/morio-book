@@ -412,6 +412,10 @@ function ReaderShell() {
       }
       const results = blocks.flatMap((block, blockIndex) => {
         const translation = paragraphTranslations[blockIndex];
+        if (!block.paragraphSignature?.startsWith("ocr-")) {
+          return [{ ...block, translation }];
+        }
+
         const parts = block.parts?.length ? block.parts : [{ text: block.text, rect: block.rect }];
         if (parts.length === 1) return [{ ...block, translation }];
 
