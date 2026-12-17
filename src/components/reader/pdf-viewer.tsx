@@ -587,7 +587,7 @@ export function PdfViewer({
                   top: block.rect.top,
                   width: blockWidth,
                   height: Math.max(block.rect.height, 1),
-                  lineHeight: `${Math.max(block.rect.height, 1)}px`,
+                  lineHeight: `${block.paragraphSignature?.startsWith("ocr-") ? Math.max(block.rect.height, 1) : fittedFontSize}px`,
                   fontSize: fittedFontSize,
                   fontFamily: "Vazirmatn",
                   fontWeight: block.fontWeight,
