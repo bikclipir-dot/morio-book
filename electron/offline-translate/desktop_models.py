@@ -100,7 +100,13 @@ def _resolve_voice(models_root, language, voice_id=None):
             raise ValueError("Selected voice does not match the requested language.")
         return voice
     available = [voice for voice in catalog.values() if voice["code"] == language]
-    available.sort(key=lambda voice: (not _voice_installed(voice, models_root), voice["id"]))
+    quality_rank = {"x_low": 0, "low": 1, "medium": 2, "high": 3}
+    available.sort(key=lambda voice: (
+        language == "fa" and "ganji" not in f"{voice['id']} {voice['name']}".lower(),
+        -quality_rank.get(voice["quality"].strip().lower(), 0),
+        not _voice_installed(voice, models_root),
+        voice["id"],
+    ))
     if not available:
         raise ValueError("No voice is available for this language.")
     return available[0]

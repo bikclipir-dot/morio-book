@@ -31,7 +31,6 @@ type SettingsState = {
   history: HistoryItem[];
   translationEngine: TranslationEngine;
   speechRate: number;
-  persianSpeechEngine: "tiny" | "piper";
   piperVoiceCatalog: PiperVoice[];
   piperVoiceIds: Record<string, string>;
   setTheme: (theme: ThemeMode) => void;
@@ -47,7 +46,6 @@ type SettingsState = {
   setPdfSource: (source: "empty" | "upload", name?: string) => void;
   setTranslationEngine: (engine: TranslationEngine) => void;
   setSpeechRate: (rate: number) => void;
-  setPersianSpeechEngine: (engine: "tiny" | "piper") => void;
   setPiperVoiceCatalog: (voices: PiperVoice[]) => void;
   setPiperVoiceId: (language: string, voiceId: string) => void;
   addHistory: (item: Omit<HistoryItem, "id" | "ts">) => void;
@@ -74,7 +72,6 @@ export const useSettings = create<SettingsState>()(
       history: [],
       translationEngine: "online",
       speechRate: 1,
-      persianSpeechEngine: "tiny",
       piperVoiceCatalog: [],
       piperVoiceIds: {},
       setTheme: (theme) => set({ theme }),
@@ -95,9 +92,9 @@ export const useSettings = create<SettingsState>()(
         }),
       setTranslationEngine: (translationEngine) => set({ translationEngine }),
       setSpeechRate: (speechRate) => set({ speechRate: Math.min(2, Math.max(0.5, speechRate)) }),
-      setPersianSpeechEngine: (persianSpeechEngine) => set({ persianSpeechEngine }),
       setPiperVoiceCatalog: (piperVoiceCatalog) => set({ piperVoiceCatalog }),
-      setPiperVoiceId: (language, voiceId) => set((state) => ({ piperVoiceIds: { ...state.piperVoiceIds, [language]: voiceId } })),
+      setPiperVoiceId: (language, voiceId) =>
+        set((state) => ({ piperVoiceIds: { ...state.piperVoiceIds, [language]: voiceId } })),
       addHistory: (item) =>
         set((state) => ({
           history: [
@@ -113,12 +110,12 @@ export const useSettings = create<SettingsState>()(
     }),
     {
       name: "tarjomaan-settings",
-      version: 1,
-      migrate: (persistedState) => ({
-        ...(persistedState as Partial<SettingsState>),
-        autoTranslate: false,
-        autoOcr: false,
-      } as SettingsState),
+      version: 2,
+      migrate: (persistedState) => {
+        const migrated = { ...(persistedState as Record<string, unknown>) };
+        delete migrated.persianSpeechEngine;
+        return { ...migrated, autoTranslate: false, autoOcr: false } as unknown as SettingsState;
+      },
       merge: (persistedState, currentState) => {
         const state = persistedState as Partial<SettingsState>;
         return {
@@ -126,12 +123,15 @@ export const useSettings = create<SettingsState>()(
           ...state,
           sourceLang: state.sourceLang === "auto" || !state.sourceLang ? "en" : state.sourceLang,
           translationEngine: state.translationEngine === "offline" ? "offline" : "online",
-          speechRate: typeof state.speechRate === "number" && Number.isFinite(state.speechRate)
-            ? Math.min(2, Math.max(0.5, state.speechRate))
-            : 1,
-          persianSpeechEngine: state.persianSpeechEngine === "piper" ? "piper" : "tiny",
+          speechRate:
+            typeof state.speechRate === "number" && Number.isFinite(state.speechRate)
+              ? Math.min(2, Math.max(0.5, state.speechRate))
+              : 1,
           piperVoiceCatalog: Array.isArray(state.piperVoiceCatalog) ? state.piperVoiceCatalog : [],
-          piperVoiceIds: state.piperVoiceIds && typeof state.piperVoiceIds === "object" ? state.piperVoiceIds : {},
+          piperVoiceIds:
+            state.piperVoiceIds && typeof state.piperVoiceIds === "object"
+              ? state.piperVoiceIds
+              : {},
           pdfSource: state.pdfSource === "upload" ? "upload" : "empty",
         };
       },
@@ -151,7 +151,6 @@ export const useSettings = create<SettingsState>()(
         history: state.history.slice(0, 12),
         translationEngine: state.translationEngine,
         speechRate: state.speechRate,
-        persianSpeechEngine: state.persianSpeechEngine,
         piperVoiceCatalog: state.piperVoiceCatalog,
         piperVoiceIds: state.piperVoiceIds,
       }),
