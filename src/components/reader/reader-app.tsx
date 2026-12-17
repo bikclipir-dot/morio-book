@@ -31,38 +31,35 @@ import {
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { SOURCE_LANGUAGES, TARGET_LANGUAGES } from "@/lib/languages";
-import {
-  loadUploadedPdf,
-  saveUploadedPdf,
-} from "@/lib/pdf-storage";
-import {
-  useSettings,
-} from "@/lib/store";
+import { loadUploadedPdf, saveUploadedPdf } from "@/lib/pdf-storage";
+import { useSettings } from "@/lib/store";
 import { translateBatchText, translateText } from "@/lib/translate";
 import { segmentPdfPage } from "@/lib/offline-ocr";
 import { recognizePageImage } from "@/lib/offline-ocr";
-import { isDesktopApp } from "@/lib/desktop-translation";
+import { supportsOfflineTranslation, translateOffline } from "@/lib/native-offline";
 import { cn } from "@/lib/utils";
 import { SpeechPlayer } from "./speech-player";
 import { OfflineTranslationSettings } from "./offline-translation-settings";
 import { SpeechSettings } from "./speech-settings";
-import {
-  PdfViewer,
-  type PdfBookmark,
-  type SelectionPayload,
-  type TextBlock,
-} from "./pdf-viewer";
+import { PdfViewer, type PdfBookmark, type SelectionPayload, type TextBlock } from "./pdf-viewer";
 
-function groupTextBlocksByLayout(blocks: TextBlock[], regions: Array<{ left: number; top: number; width: number; height: number }>, pageNumber: number) {
+function groupTextBlocksByLayout(
+  blocks: TextBlock[],
+  regions: Array<{ left: number; top: number; width: number; height: number }>,
+  pageNumber: number,
+) {
   const groups = new Map<number, TextBlock[]>();
   const unassigned: TextBlock[] = [];
 
   for (const block of blocks) {
     const centerX = block.rect.left + block.rect.width / 2;
     const centerY = block.rect.top + block.rect.height / 2;
-    const regionIndex = regions.findIndex((region) =>
-      centerX >= region.left && centerX <= region.left + region.width &&
-      centerY >= region.top && centerY <= region.top + region.height,
+    const regionIndex = regions.findIndex(
+      (region) =>
+        centerX >= region.left &&
+        centerX <= region.left + region.width &&
+        centerY >= region.top &&
+        centerY <= region.top + region.height,
     );
     if (regionIndex < 0) unassigned.push(block);
     else groups.set(regionIndex, [...(groups.get(regionIndex) ?? []), block]);
@@ -76,20 +73,40 @@ function groupTextBlocksByLayout(blocks: TextBlock[], regions: Array<{ left: num
     const isRtl = group.some((block) => /[\u0590-\u08ff]/u.test(block.text));
     const ordered = [...group].sort((a, b) => {
       const verticalDifference = a.rect.top - b.rect.top;
-      return Math.abs(verticalDifference) > 4 ? verticalDifference : isRtl ? b.rect.left - a.rect.left : a.rect.left - b.rect.left;
+      return Math.abs(verticalDifference) > 4
+        ? verticalDifference
+        : isRtl
+          ? b.rect.left - a.rect.left
+          : a.rect.left - b.rect.left;
     });
     return {
       ...ordered[0],
-      text: ordered.map((block) => block.text).join(" ").replace(/\s+/g, " ").trim(),
+      text: ordered
+        .map((block) => block.text)
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim(),
       rect: { left, top, width: right - left, height: bottom - top },
-      parts: ordered.flatMap((block) => block.parts?.length ? block.parts : [{ text: block.text, rect: block.rect, fontSize: block.fontSize }]),
+      parts: ordered.flatMap((block) =>
+        block.parts?.length
+          ? block.parts
+          : [{ text: block.text, rect: block.rect, fontSize: block.fontSize }],
+      ),
       paragraphSignature: `layout-${pageNumber}-${regionIndex}`,
     };
   });
-  return [...merged, ...unassigned].sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
+  return [...merged, ...unassigned].sort(
+    (a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left,
+  );
 }
 
-function BookmarkTree({ items, onSelect }: { items: PdfBookmark[]; onSelect: (page: number) => void }) {
+function BookmarkTree({
+  items,
+  onSelect,
+}: {
+  items: PdfBookmark[];
+  onSelect: (page: number) => void;
+}) {
   return (
     <ul className="space-y-0.5">
       {items.map((item, index) => (
@@ -102,7 +119,11 @@ function BookmarkTree({ items, onSelect }: { items: PdfBookmark[]; onSelect: (pa
           >
             {item.title}
           </button>
-          {item.children.length ? <div className="ms-3 border-s border-border ps-1"><BookmarkTree items={item.children} onSelect={onSelect} /></div> : null}
+          {item.children.length ? (
+            <div className="ms-3 border-s border-border ps-1">
+              <BookmarkTree items={item.children} onSelect={onSelect} />
+            </div>
+          ) : null}
         </li>
       ))}
     </ul>
@@ -136,20 +157,23 @@ function ReaderShell() {
   const bookmarksOpen = useSettings((s) => s.bookmarksOpen);
   const setBookmarksOpen = useSettings((s) => s.setBookmarksOpen);
   const addHistory = useSettings((s) => s.addHistory);
-  const translateWithSelectedEngine = useCallback(async (input: { text: string; sourceLang: string; targetLang: string }) => {
-    if (translationEngine === "offline" && isDesktopApp()) {
-      if (!window.electronAPI?.translateOffline) {
-        return { ok: false as const, error: "Offline translation is not available." };
+  const translateWithSelectedEngine = useCallback(
+    async (input: { text: string; sourceLang: string; targetLang: string }) => {
+      if (translationEngine === "offline" && supportsOfflineTranslation()) {
+        try {
+          const result = await translateOffline(input);
+          return { ok: true as const, text: result.text };
+        } catch (error) {
+          return {
+            ok: false as const,
+            error: error instanceof Error ? error.message : "Offline translation failed.",
+          };
+        }
       }
-      try {
-        const result = await window.electronAPI.translateOffline(input);
-        return { ok: true as const, text: result.text };
-      } catch (error) {
-        return { ok: false as const, error: error instanceof Error ? error.message : "Offline translation failed." };
-      }
-    }
-    return translateText(input);
-  }, [translationEngine]);
+      return translateText(input);
+    },
+    [translationEngine],
+  );
 
   const [numPages, setNumPages] = useState(1);
   const [pageInput, setPageInput] = useState(String(page));
@@ -184,11 +208,15 @@ function ReaderShell() {
   const [pageBlocksPage, setPageBlocksPage] = useState(0);
   const [pageImage, setPageImage] = useState<Blob | null>(null);
   const [pageImagePage, setPageImagePage] = useState(0);
-  const ocrCacheRef = useRef(new Map<string, { text: string; items: string[]; blocks: TextBlock[] }>());
+  const ocrCacheRef = useRef(
+    new Map<string, { text: string; items: string[]; blocks: TextBlock[] }>(),
+  );
   const ocrDocumentKey = `${pdfSource}:${uploadName}`;
   const [pageImageSize, setPageImageSize] = useState({ width: 0, height: 0 });
   const [ocrRunning, setOcrRunning] = useState(false);
-  const [translatedBlocks, setTranslatedBlocks] = useState<Array<TextBlock & { translation: string }> | null>(null);
+  const [translatedBlocks, setTranslatedBlocks] = useState<Array<
+    TextBlock & { translation: string }
+  > | null>(null);
   const [pageTranslating, setPageTranslating] = useState(false);
   const [floatCard, setFloatCard] = useState<{
     x: number;
@@ -202,7 +230,11 @@ function ReaderShell() {
   const autoOcrPageRef = useRef<number | null>(null);
   const autoTranslatePageRef = useRef("");
   activePageRef.current = page;
-  const [speechText, setSpeechText] = useState<{ text: string; label: string; lang: string } | null>(null);
+  const [speechText, setSpeechText] = useState<{
+    text: string;
+    label: string;
+    lang: string;
+  } | null>(null);
   const stopSpeech = useCallback(() => {
     setSpeechText(null);
   }, []);
@@ -214,7 +246,10 @@ function ReaderShell() {
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
-      document.documentElement.classList.toggle("dark", theme === "dark" || (theme === "system" && media.matches));
+      document.documentElement.classList.toggle(
+        "dark",
+        theme === "dark" || (theme === "system" && media.matches),
+      );
     };
     apply();
     media.addEventListener("change", apply);
@@ -335,24 +370,21 @@ function ReaderShell() {
     [addHistory, mode, sourceLang, targetLang, translateWithSelectedEngine],
   );
 
-  const handleSelection = useCallback(
-    (payload: SelectionPayload | null) => {
-      if (!payload || !payload.text.trim()) {
-        setShowBtn(false);
-        setPending(null);
-        return;
-      }
-      setFloatCard(null);
-      setPending(payload);
-      setError(null);
-      const pad = 12;
-      const x = Math.min(window.innerWidth - 140, payload.mouseX + pad);
-      const y = Math.min(window.innerHeight - 56, payload.mouseY + pad);
-      setBtnPos({ x: Math.max(8, x), y: Math.max(8, y) });
-      setShowBtn(true);
-    },
-    [],
-  );
+  const handleSelection = useCallback((payload: SelectionPayload | null) => {
+    if (!payload || !payload.text.trim()) {
+      setShowBtn(false);
+      setPending(null);
+      return;
+    }
+    setFloatCard(null);
+    setPending(payload);
+    setError(null);
+    const pad = 12;
+    const x = Math.min(window.innerWidth - 140, payload.mouseX + pad);
+    const y = Math.min(window.innerHeight - 56, payload.mouseY + pad);
+    setBtnPos({ x: Math.max(8, x), y: Math.max(8, y) });
+    setShowBtn(true);
+  }, []);
 
   async function onPickFile(file: File | undefined) {
     if (!file) return;
@@ -367,97 +399,132 @@ function ReaderShell() {
     dismissTransient();
   }
 
-
-  const translateWholePage = useCallback(async (forceTranslate = false) => {
-    if (!forceTranslate && translatedBlocks?.some((block) => block.translation.trim())) {
-      setTranslatedBlocks(null);
-      setTranslatedPageText(null);
+  const translateWholePage = useCallback(
+    async (forceTranslate = false) => {
+      if (!forceTranslate && translatedBlocks?.some((block) => block.translation.trim())) {
+        setTranslatedBlocks(null);
+        setTranslatedPageText(null);
         setCurrent(null);
-      return;
-    }
-    if (!pageBlocks.length || pageTranslating) return;
-    setPageTranslating(true);
-    setError(null);
-    try {
-      const blocks = pageBlocks.filter((block) => block.text.trim());
-      if (!blocks.length) throw new Error("No text was detected on this page.");
-      let paragraphTranslations: string[];
-      if (translationEngine === "offline" && isDesktopApp()) {
-        const offlineResults = await Promise.all(blocks.map((block) =>
-          translateWithSelectedEngine({ text: block.text, sourceLang, targetLang }),
-        ));
-        const failed = offlineResults.find((result) => !result.ok);
-        if (failed && !failed.ok) throw new Error(failed.error);
-        paragraphTranslations = offlineResults.map((result) => {
-          if (!result.ok) throw new Error(result.error);
-          return result.text.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim();
+        return;
+      }
+      if (!pageBlocks.length || pageTranslating) return;
+      setPageTranslating(true);
+      setError(null);
+      try {
+        const blocks = pageBlocks.filter((block) => block.text.trim());
+        if (!blocks.length) throw new Error("No text was detected on this page.");
+        let paragraphTranslations: string[];
+        if (translationEngine === "offline" && supportsOfflineTranslation()) {
+          const offlineResults = await Promise.all(
+            blocks.map((block) =>
+              translateWithSelectedEngine({ text: block.text, sourceLang, targetLang }),
+            ),
+          );
+          const failed = offlineResults.find((result) => !result.ok);
+          if (failed && !failed.ok) throw new Error(failed.error);
+          paragraphTranslations = offlineResults.map((result) => {
+            if (!result.ok) throw new Error(result.error);
+            return result.text
+              .replace(/[\r\n]+/g, " ")
+              .replace(/\s+/g, " ")
+              .trim();
+          });
+        } else {
+          const batch = await translateBatchText({
+            sourceLang,
+            targetLang,
+            blocks: blocks.map((block, index) => ({
+              id: `paragraph-${index}`,
+              category: "paragraph" as const,
+              text: block.text,
+            })),
+          });
+          if (!batch.ok) throw new Error(batch.error);
+          const translatedById = new Map(batch.blocks.map((block) => [block.id, block.text]));
+          paragraphTranslations = blocks.map((_block, index) => {
+            const translation = translatedById.get(`paragraph-${index}`);
+            if (!translation) throw new Error("Part of the translation is missing.");
+            return translation
+              .replace(/[\r\n]+/g, " ")
+              .replace(/\s+/g, " ")
+              .trim();
+          });
+        }
+        const results = blocks.flatMap((block, blockIndex) => {
+          const translation = paragraphTranslations[blockIndex];
+          if (!block.paragraphSignature?.startsWith("ocr-")) {
+            return [{ ...block, translation }];
+          }
+
+          const parts = block.parts?.length
+            ? block.parts
+            : [{ text: block.text, rect: block.rect }];
+          if (parts.length === 1) return [{ ...block, translation }];
+
+          const words = translation.trim().split(/\s+/).filter(Boolean);
+          const totalChars = parts.reduce((sum, part) => sum + part.text.length, 0) || 1;
+          let wordIndex = 0;
+          return parts.map((part, partIndex) => {
+            const remainingParts = parts.length - partIndex - 1;
+            const targetChars = Math.round((part.text.length / totalChars) * words.length);
+            const count =
+              partIndex === parts.length - 1
+                ? words.length - wordIndex
+                : Math.max(0, Math.min(words.length - wordIndex - remainingParts, targetChars));
+            const lineTranslation = words.slice(wordIndex, wordIndex + count).join(" ");
+            wordIndex += count;
+            return {
+              ...block,
+              text: part.text,
+              rect: part.rect,
+              translation: lineTranslation,
+              parts: undefined,
+            };
+          });
         });
-      } else {
-        const batch = await translateBatchText({
+        const fullPageTranslation = paragraphTranslations.join("\n\n");
+        const fullPageSource = blocks.map((block) => block.text).join("\n\n");
+        setTranslatedBlocks(results);
+        setTranslatedPageText(fullPageTranslation);
+        setCurrent({ source: fullPageSource, translation: fullPageTranslation });
+        addHistory({
+          source: fullPageSource,
+          translation: fullPageTranslation,
           sourceLang,
           targetLang,
-          blocks: blocks.map((block, index) => ({
-            id: `paragraph-${index}`,
-            category: "paragraph" as const,
-            text: block.text,
-          })),
         });
-        if (!batch.ok) throw new Error(batch.error);
-        const translatedById = new Map(batch.blocks.map((block) => [block.id, block.text]));
-        paragraphTranslations = blocks.map((_block, index) => {
-          const translation = translatedById.get(`paragraph-${index}`);
-          if (!translation) throw new Error("Part of the translation is missing.");
-          return translation.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim();
-        });
+        setSettingsOpen(false);
+      } catch (error) {
+        console.error("[v0] Page translation failed", error);
+        setError(
+          error instanceof Error ? error.message : "Page translation failed. Please try again.",
+        );
+      } finally {
+        setPageTranslating(false);
       }
-      const results = blocks.flatMap((block, blockIndex) => {
-        const translation = paragraphTranslations[blockIndex];
-        if (!block.paragraphSignature?.startsWith("ocr-")) {
-          return [{ ...block, translation }];
-        }
-
-        const parts = block.parts?.length ? block.parts : [{ text: block.text, rect: block.rect }];
-        if (parts.length === 1) return [{ ...block, translation }];
-
-        const words = translation.trim().split(/\s+/).filter(Boolean);
-        const totalChars = parts.reduce((sum, part) => sum + part.text.length, 0) || 1;
-        let wordIndex = 0;
-        return parts.map((part, partIndex) => {
-          const remainingParts = parts.length - partIndex - 1;
-          const targetChars = Math.round((part.text.length / totalChars) * words.length);
-          const count = partIndex === parts.length - 1
-            ? words.length - wordIndex
-            : Math.max(0, Math.min(words.length - wordIndex - remainingParts, targetChars));
-          const lineTranslation = words.slice(wordIndex, wordIndex + count).join(" ");
-          wordIndex += count;
-          return {
-            ...block,
-            text: part.text,
-            rect: part.rect,
-            translation: lineTranslation,
-            parts: undefined,
-          };
-        });
-      });
-      const fullPageTranslation = paragraphTranslations.join("\n\n");
-      const fullPageSource = blocks.map((block) => block.text).join("\n\n");
-      setTranslatedBlocks(results);
-      setTranslatedPageText(fullPageTranslation);
-      setCurrent({ source: fullPageSource, translation: fullPageTranslation });
-      addHistory({ source: fullPageSource, translation: fullPageTranslation, sourceLang, targetLang });
-      setSettingsOpen(false);
-    } catch (error) {
-      console.error("[v0] Page translation failed", error);
-      setError(error instanceof Error ? error.message : "Page translation failed. Please try again.");
-    } finally {
-      setPageTranslating(false);
-    }
-  }, [addHistory, pageBlocks, pageTranslating, sourceLang, targetLang, translatedBlocks, translationEngine, translateWithSelectedEngine]);
-
+    },
+    [
+      addHistory,
+      pageBlocks,
+      pageTranslating,
+      sourceLang,
+      targetLang,
+      translatedBlocks,
+      translationEngine,
+      translateWithSelectedEngine,
+    ],
+  );
 
   const runPageOcr = useCallback(async () => {
     const requestedPage = page;
-    if (!pageImage || pageImagePage !== requestedPage || !pageImageSize.width || !pageImageSize.height || ocrRunning) return;
+    if (
+      !pageImage ||
+      pageImagePage !== requestedPage ||
+      !pageImageSize.width ||
+      !pageImageSize.height ||
+      ocrRunning
+    )
+      return;
     autoOcrPageRef.current = requestedPage;
     setOcrRunning(true);
     setError(null);
@@ -469,9 +536,9 @@ function ReaderShell() {
         const rect = { left: item.left, top: item.top, width: item.width, height: item.height };
         return {
           text: item.text,
-        rect,
-        parts: item.parts,
-        paragraphSignature: `ocr-${requestedPage}-${index}`,
+          rect,
+          parts: item.parts,
+          paragraphSignature: `ocr-${requestedPage}-${index}`,
           fontSize: item.fontSize,
           fontFamily: "sans-serif",
           fontWeight: "400",
@@ -480,7 +547,11 @@ function ReaderShell() {
         };
       });
       const items = result.items.map((item) => item.text);
-      ocrCacheRef.current.set(`${ocrDocumentKey}:${requestedPage}`, { text: result.text, items, blocks });
+      ocrCacheRef.current.set(`${ocrDocumentKey}:${requestedPage}`, {
+        text: result.text,
+        items,
+        blocks,
+      });
       setPageText(result.text);
       setPageTextItems(items);
       setPageBlocks(blocks);
@@ -490,12 +561,22 @@ function ReaderShell() {
       setCurrent(null);
     } catch (ocrError) {
       if (activePageRef.current === requestedPage) {
-        setError(ocrError instanceof Error ? ocrError.message : "Offline OCR could not read this page.");
+        setError(
+          ocrError instanceof Error ? ocrError.message : "Offline OCR could not read this page.",
+        );
       }
     } finally {
       setOcrRunning(false);
     }
-  }, [ocrDocumentKey, ocrRunning, page, pageImage, pageImagePage, pageImageSize.height, pageImageSize.width]);
+  }, [
+    ocrDocumentKey,
+    ocrRunning,
+    page,
+    pageImage,
+    pageImagePage,
+    pageImageSize.height,
+    pageImageSize.width,
+  ]);
 
   useEffect(() => {
     autoOcrPageRef.current = null;
@@ -503,7 +584,14 @@ function ReaderShell() {
   }, [page]);
 
   useEffect(() => {
-    if (!autoOcr || pageImagePage !== page || pageBlocksPage !== page || pageBlocks.length > 0 || ocrRunning) return;
+    if (
+      !autoOcr ||
+      pageImagePage !== page ||
+      pageBlocksPage !== page ||
+      pageBlocks.length > 0 ||
+      ocrRunning
+    )
+      return;
     if (autoOcrPageRef.current === page) return;
     autoOcrPageRef.current = page;
     void runPageOcr();
@@ -515,7 +603,16 @@ function ReaderShell() {
     if (autoTranslatePageRef.current === key) return;
     autoTranslatePageRef.current = key;
     void translateWholePage(true);
-  }, [autoTranslate, page, pageBlocks, pageBlocksPage, pageTranslating, sourceLang, targetLang, translateWholePage]);
+  }, [
+    autoTranslate,
+    page,
+    pageBlocks,
+    pageBlocksPage,
+    pageTranslating,
+    sourceLang,
+    targetLang,
+    translateWholePage,
+  ]);
 
   const split = mode === "split";
 
@@ -533,7 +630,7 @@ function ReaderShell() {
   const canNext = page < numPages;
 
   const desktopWindow = (typeof window !== "undefined" ? window : undefined) as
-    (Window & {
+    | (Window & {
         morioDesktop?: {
           isDesktop?: boolean;
           windowControls?: {
@@ -578,7 +675,11 @@ function ReaderShell() {
       <header className="glass-panel reader-header flex shrink-0 items-center gap-2 bg-[var(--header)] px-2 py-1.5 text-white sm:px-3">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <img
-            src={theme === "light" ? "/morio-logo-light.png" : "https://hebbkx1anhila5yf.public.blob.vercel-storage.com/Morio%20book-dark%20mod-YFq92plZKjHgqOzYtNJeFjEFHNHdeQ.png"}
+            src={
+              theme === "light"
+                ? "/morio-logo-light.png"
+                : "https://hebbkx1anhila5yf.public.blob.vercel-storage.com/Morio%20book-dark%20mod-YFq92plZKjHgqOzYtNJeFjEFHNHdeQ.png"
+            }
             alt="Morio Book"
             className="h-8 w-auto max-w-[7.5rem] object-contain sm:h-9 sm:max-w-36"
           />
@@ -620,16 +721,20 @@ function ReaderShell() {
                 setPageInput(nextValue);
                 if (nextValue.length > previousValue.length) {
                   const nextPage = Number(nextValue);
-                  if (Number.isFinite(nextPage)) setPage(Math.min(Math.max(1, nextPage), Math.max(numPages, 1)));
+                  if (Number.isFinite(nextPage))
+                    setPage(Math.min(Math.max(1, nextPage), Math.max(numPages, 1)));
                 }
               }}
               onKeyDown={(event) => {
-                if ((event.nativeEvent as KeyboardEvent).isComposing || event.keyCode === 229) return;
+                if ((event.nativeEvent as KeyboardEvent).isComposing || event.keyCode === 229)
+                  return;
                 if (event.key === "Enter") event.currentTarget.blur();
               }}
               onBlur={(event) => {
                 const nextPage = Number(event.currentTarget.value);
-                const normalized = Number.isFinite(nextPage) ? Math.min(Math.max(1, nextPage), Math.max(numPages, 1)) : page;
+                const normalized = Number.isFinite(nextPage)
+                  ? Math.min(Math.max(1, nextPage), Math.max(numPages, 1))
+                  : page;
                 setPage(normalized);
                 setPageInput(String(normalized));
               }}
@@ -651,9 +756,30 @@ function ReaderShell() {
         </div>
 
         <div className="flex shrink-0 items-center gap-0.5 sm:hidden">
-          <Button variant="ghost" size="icon" aria-label="Open PDF" onClick={() => fileRef.current?.click()}><FileUp className="size-5" /></Button>
-          <Button variant="ghost" size="icon" aria-label={theme === "dark" ? "Light mode" : "Dark mode"} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun className="size-5" /> : <Moon className="size-5" />}</Button>
-          <Button variant="ghost" size="icon" aria-label="Settings" onClick={() => setSettingsOpen(true)}><Settings2 className="size-5" /></Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Open PDF"
+            onClick={() => fileRef.current?.click()}
+          >
+            <FileUp className="size-5" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={theme === "dark" ? "Light mode" : "Dark mode"}
+            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+          >
+            {theme === "dark" ? <Sun className="size-5" /> : <Moon className="size-5" />}
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Settings"
+            onClick={() => setSettingsOpen(true)}
+          >
+            <Settings2 className="size-5" />
+          </Button>
         </div>
 
         <div className="ms-auto hidden shrink-0 items-center gap-0.5 sm:flex">
@@ -679,7 +805,21 @@ function ReaderShell() {
             <Plus className="size-4" />
           </Button>
 
-          <Button className="bg-transparent" variant="ghost" size="icon-sm" aria-label="Read whole page" onClick={() => speakText((translatedPageText && translatedPageText.trim()) || pageBlocks.map((block) => block.text).join("\n\n") || pageText, "Whole page", translatedPageText ? targetLang : sourceLang)}>
+          <Button
+            className="bg-transparent"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Read whole page"
+            onClick={() =>
+              speakText(
+                (translatedPageText && translatedPageText.trim()) ||
+                  pageBlocks.map((block) => block.text).join("\n\n") ||
+                  pageText,
+                "Whole page",
+                translatedPageText ? targetLang : sourceLang,
+              )
+            }
+          >
             <Volume2 className="size-4" />
           </Button>
           <Button
@@ -691,7 +831,11 @@ function ReaderShell() {
             disabled={ocrRunning || !pageImage || pageImagePage !== page}
             onClick={() => void runPageOcr()}
           >
-            {ocrRunning ? <LoaderCircle className="size-4 animate-spin" /> : <ScanText className="size-4" />}
+            {ocrRunning ? (
+              <LoaderCircle className="size-4 animate-spin" />
+            ) : (
+              <ScanText className="size-4" />
+            )}
           </Button>
           <Button
             variant="ghost"
@@ -722,11 +866,7 @@ function ReaderShell() {
             aria-label={theme === "dark" ? "Light mode" : "Dark mode"}
             onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
           >
-            {theme === "dark" ? (
-              <Sun className="size-4" />
-            ) : (
-              <Moon className="size-4" />
-            )}
+            {theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
           </Button>
           <Button
             variant="ghost"
@@ -739,47 +879,149 @@ function ReaderShell() {
         </div>
         {desktopControls?.isDesktop && desktopControls.windowControls ? (
           <div className="electron-window-controls ms-2 flex shrink-0 items-center gap-0.5 border-s border-white/15 ps-2">
-            <button id="minimize" type="button" className="electron-window-button" aria-label="Minimize window">
+            <button
+              id="minimize"
+              type="button"
+              className="electron-window-button"
+              aria-label="Minimize window"
+            >
               <Minimize2 className="size-3.5" />
             </button>
-            <button id="maximize" type="button" className="electron-window-button" aria-label="Toggle fullscreen">
+            <button
+              id="maximize"
+              type="button"
+              className="electron-window-button"
+              aria-label="Toggle fullscreen"
+            >
               <Maximize2 className="size-3.5" />
             </button>
-            <button id="close" type="button" className="electron-window-button electron-window-close" aria-label="Close window">
+            <button
+              id="close"
+              type="button"
+              className="electron-window-button electron-window-close"
+              aria-label="Close window"
+            >
               <X className="size-3.5" />
             </button>
           </div>
         ) : null}
       </header>
 
-      <nav className="mobile-dock fixed inset-x-0 bottom-0 z-40 flex flex-col border-t border-border bg-elevated/95 text-fg backdrop-blur-xl sm:hidden" dir="ltr" aria-label="Reader controls">
+      <nav
+        className="mobile-dock fixed inset-x-0 bottom-0 z-40 flex flex-col border-t border-border bg-elevated/95 text-fg backdrop-blur-xl sm:hidden"
+        dir="ltr"
+        aria-label="Reader controls"
+      >
         <div className="flex items-center gap-1 border-b border-border px-2 py-1">
-          <button type="button" className="mobile-dock-icon" aria-label="Zoom out" onClick={() => setZoom(zoom - 0.1)}><Minus className="size-4" /></button>
-          <button type="button" className="mobile-dock-icon" aria-label="Zoom in" onClick={() => setZoom(zoom + 0.1)}><Plus className="size-4" /></button>
+          <button
+            type="button"
+            className="mobile-dock-icon"
+            aria-label="Zoom out"
+            onClick={() => setZoom(zoom - 0.1)}
+          >
+            <Minus className="size-4" />
+          </button>
+          <button
+            type="button"
+            className="mobile-dock-icon"
+            aria-label="Zoom in"
+            onClick={() => setZoom(zoom + 0.1)}
+          >
+            <Plus className="size-4" />
+          </button>
           <div className="flex flex-1 items-center justify-center gap-1">
             <label className="flex items-center gap-1 rounded-full bg-bg-subtle px-3 py-1.5 text-sm tabular-nums text-muted">
               <span className="sr-only">Go to page</span>
-              <input type="number" inputMode="numeric" min={1} max={Math.max(numPages, 1)} value={pageInput} aria-label="Current page" className="w-9 bg-transparent text-center font-medium text-fg outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" onChange={(event) => { const nextValue = event.target.value; const previousValue = pageInput; setPageInput(nextValue); if (nextValue.length > previousValue.length) { const nextPage = Number(nextValue); if (Number.isFinite(nextPage)) setPage(Math.min(Math.max(1, nextPage), Math.max(numPages, 1))); } }} onBlur={(event) => { const nextPage = Number(event.currentTarget.value); const normalized = Number.isFinite(nextPage) ? Math.min(Math.max(1, nextPage), Math.max(numPages, 1)) : page; setPage(normalized); setPageInput(String(normalized)); }} />
+              <input
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={Math.max(numPages, 1)}
+                value={pageInput}
+                aria-label="Current page"
+                className="w-9 bg-transparent text-center font-medium text-fg outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                onChange={(event) => {
+                  const nextValue = event.target.value;
+                  const previousValue = pageInput;
+                  setPageInput(nextValue);
+                  if (nextValue.length > previousValue.length) {
+                    const nextPage = Number(nextValue);
+                    if (Number.isFinite(nextPage))
+                      setPage(Math.min(Math.max(1, nextPage), Math.max(numPages, 1)));
+                  }
+                }}
+                onBlur={(event) => {
+                  const nextPage = Number(event.currentTarget.value);
+                  const normalized = Number.isFinite(nextPage)
+                    ? Math.min(Math.max(1, nextPage), Math.max(numPages, 1))
+                    : page;
+                  setPage(normalized);
+                  setPageInput(String(normalized));
+                }}
+              />
               <span aria-hidden="true">/ {numPages}</span>
             </label>
           </div>
-          <span className="w-21 text-end text-xs tabular-nums text-subtle">{Math.round(zoom * 100)}%</span>
+          <span className="w-21 text-end text-xs tabular-nums text-subtle">
+            {Math.round(zoom * 100)}%
+          </span>
         </div>
         <div className="flex items-stretch px-1 pt-1">
-          <button type="button" className="mobile-dock-tab" aria-busy={ocrRunning} disabled={ocrRunning || !pageImage || pageImagePage !== page} onClick={() => void runPageOcr()}>
-            {ocrRunning ? <LoaderCircle className="size-5 animate-spin" /> : <ScanText className="size-5" />}
+          <button
+            type="button"
+            className="mobile-dock-tab"
+            aria-busy={ocrRunning}
+            disabled={ocrRunning || !pageImage || pageImagePage !== page}
+            onClick={() => void runPageOcr()}
+          >
+            {ocrRunning ? (
+              <LoaderCircle className="size-5 animate-spin" />
+            ) : (
+              <ScanText className="size-5" />
+            )}
             <span>Scan</span>
           </button>
-          <button type="button" className="mobile-dock-tab" data-active={translatedPageText ? "" : undefined} disabled={pageTranslating || (!translatedBlocks && !pageBlocks.length)} onClick={() => void translateWholePage()}>
-            {pageTranslating ? <LoaderCircle className="size-5 animate-spin" /> : translatedPageText ? <RotateCcw className="size-5" /> : <Languages className="size-5" />}
+          <button
+            type="button"
+            className="mobile-dock-tab"
+            data-active={translatedPageText ? "" : undefined}
+            disabled={pageTranslating || (!translatedBlocks && !pageBlocks.length)}
+            onClick={() => void translateWholePage()}
+          >
+            {pageTranslating ? (
+              <LoaderCircle className="size-5 animate-spin" />
+            ) : translatedPageText ? (
+              <RotateCcw className="size-5" />
+            ) : (
+              <Languages className="size-5" />
+            )}
             <span>{translatedPageText ? "Original" : "Translate"}</span>
           </button>
-          <button type="button" className="mobile-dock-tab" disabled={loading || !(translatedPageText?.trim() || pageBlocks.length || pageText.trim())} onClick={() => speakText((translatedPageText && translatedPageText.trim()) || pageBlocks.map((block) => block.text).join("\n\n") || pageText, "Whole page", translatedPageText ? targetLang : sourceLang)}>
+          <button
+            type="button"
+            className="mobile-dock-tab"
+            disabled={
+              loading || !(translatedPageText?.trim() || pageBlocks.length || pageText.trim())
+            }
+            onClick={() =>
+              speakText(
+                (translatedPageText && translatedPageText.trim()) ||
+                  pageBlocks.map((block) => block.text).join("\n\n") ||
+                  pageText,
+                "Whole page",
+                translatedPageText ? targetLang : sourceLang,
+              )
+            }
+          >
             <Volume2 className="size-5" />
             <span>Listen</span>
           </button>
           {bookmarks.length ? (
-            <button type="button" className="mobile-dock-tab" onClick={() => setMobileBookmarksOpen(true)}>
+            <button
+              type="button"
+              className="mobile-dock-tab"
+              onClick={() => setMobileBookmarksOpen(true)}
+            >
               <Bookmark className="size-5" />
               <span>Contents</span>
             </button>
@@ -788,25 +1030,52 @@ function ReaderShell() {
       </nav>
 
       {mobileBookmarksOpen && bookmarks.length ? (
-        <div className="fixed inset-0 z-[60] flex flex-col bg-bg p-4 sm:hidden" aria-label="PDF bookmarks">
+        <div
+          className="fixed inset-0 z-[60] flex flex-col bg-bg p-4 sm:hidden"
+          aria-label="PDF bookmarks"
+        >
           <div className="flex shrink-0 items-center justify-between border-b border-border pb-3">
             <h2 className="text-sm font-semibold text-fg">Bookmarks</h2>
-            <Button variant="ghost" size="icon-sm" aria-label="Close bookmarks" onClick={() => setMobileBookmarksOpen(false)}><X className="size-4" /></Button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Close bookmarks"
+              onClick={() => setMobileBookmarksOpen(false)}
+            >
+              <X className="size-4" />
+            </Button>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-3"><BookmarkTree items={bookmarks} onSelect={(targetPage) => { setPage(targetPage); setMobileBookmarksOpen(false); }} /></div>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-3">
+            <BookmarkTree
+              items={bookmarks}
+              onSelect={(targetPage) => {
+                setPage(targetPage);
+                setMobileBookmarksOpen(false);
+              }}
+            />
+          </div>
         </div>
       ) : null}
 
-      <div
-        className="flex min-h-0 flex-1 flex-col pb-[calc(7.25rem+env(safe-area-inset-bottom))] sm:pb-0 md:flex-row"
-      >
+      <div className="flex min-h-0 flex-1 flex-col pb-[calc(7.25rem+env(safe-area-inset-bottom))] sm:pb-0 md:flex-row">
         {bookmarks.length ? (
-          <aside className={cn("relative hidden min-h-0 shrink-0 flex-col border-b border-border bg-elevated/40 md:flex md:h-full md:border-b-0 md:border-e", bookmarksOpen ? "md:w-64" : "md:w-10")} aria-label="PDF bookmarks">
+          <aside
+            className={cn(
+              "relative hidden min-h-0 shrink-0 flex-col border-b border-border bg-elevated/40 md:flex md:h-full md:border-b-0 md:border-e",
+              bookmarksOpen ? "md:w-64" : "md:w-10",
+            )}
+            aria-label="PDF bookmarks"
+          >
             {bookmarksOpen ? (
               <>
                 <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border px-3 text-xs font-medium text-fg">
                   <span>Bookmarks</span>
-                  <button type="button" className="rounded-md p-1.5 text-muted hover:bg-fg/8 hover:text-fg" onClick={() => setBookmarksOpen(false)} aria-label="Hide bookmarks">
+                  <button
+                    type="button"
+                    className="rounded-md p-1.5 text-muted hover:bg-fg/8 hover:text-fg"
+                    onClick={() => setBookmarksOpen(false)}
+                    aria-label="Hide bookmarks"
+                  >
                     <PanelLeft className="size-4" />
                   </button>
                 </div>
@@ -815,7 +1084,12 @@ function ReaderShell() {
                 </div>
               </>
             ) : (
-              <button type="button" className="flex h-10 w-full items-center justify-center rounded-md text-muted hover:bg-fg/8 hover:text-fg" onClick={() => setBookmarksOpen(true)} aria-label="Show bookmarks">
+              <button
+                type="button"
+                className="flex h-10 w-full items-center justify-center rounded-md text-muted hover:bg-fg/8 hover:text-fg"
+                onClick={() => setBookmarksOpen(true)}
+                aria-label="Show bookmarks"
+              >
                 <PanelLeft className="size-4" />
               </button>
             )}
@@ -852,21 +1126,22 @@ function ReaderShell() {
             if (
               pageBlocksPage === pageNumber &&
               pageBlocks.some((block) => block.paragraphSignature?.startsWith("ocr-"))
-            ) return;
+            )
+              return;
             setPageBlocks(blocks);
             setPageBlocksPage(pageNumber);
             setTranslatedBlocks((previous) => {
               if (!previous) return previous;
-              const next = blocks.map((block, index) => {
-                const previousBlock = previous[index];
-                return {
-                  ...block,
-                  translation:
-                    previousBlock?.text === block.text
-                      ? previousBlock.translation
-                      : "",
-                };
-              }).filter((block) => block.translation.trim());
+              const next = blocks
+                .map((block, index) => {
+                  const previousBlock = previous[index];
+                  return {
+                    ...block,
+                    translation:
+                      previousBlock?.text === block.text ? previousBlock.translation : "",
+                  };
+                })
+                .filter((block) => block.translation.trim());
               return next.length ? next : null;
             });
           }}
@@ -878,7 +1153,12 @@ function ReaderShell() {
             }
           }}
           translatedBlocks={translatedBlocks}
-          ocrBlocks={pageBlocksPage === page && pageBlocks.some((block) => block.paragraphSignature?.startsWith("ocr-")) ? pageBlocks : []}
+          ocrBlocks={
+            pageBlocksPage === page &&
+            pageBlocks.some((block) => block.paragraphSignature?.startsWith("ocr-"))
+              ? pageBlocks
+              : []
+          }
           ocrRunning={ocrRunning}
           className="min-h-[min(24rem,58dvh)] min-w-0 flex-1 max-md:flex-[2]"
         />
@@ -888,7 +1168,9 @@ function ReaderShell() {
             loading={loading}
             error={error}
             history={history}
-            onSpeak={(text, label) => speakText(text, label, label === "Translation" ? targetLang : sourceLang)}
+            onSpeak={(text, label) =>
+              speakText(text, label, label === "Translation" ? targetLang : sourceLang)
+            }
             className="min-h-0 shrink-0 max-md:max-h-[28%] md:w-80 md:max-w-[30vw]"
           />
         ) : null}
@@ -908,7 +1190,12 @@ function ReaderShell() {
           >
             <Languages className="size-4" />
           </button>
-          <button type="button" className="translation-action flex size-8 items-center justify-center rounded-full transition-colors" aria-label="Read selected text" onClick={() => speakText(pending.text, "Selected text", sourceLang)}>
+          <button
+            type="button"
+            className="translation-action flex size-8 items-center justify-center rounded-full transition-colors"
+            aria-label="Read selected text"
+            onClick={() => speakText(pending.text, "Selected text", sourceLang)}
+          >
             <Volume2 className="size-4" />
           </button>
           <button
@@ -987,8 +1274,14 @@ function ReaderShell() {
         }}
       />
 
-
-      {speechText ? <SpeechPlayer text={speechText.text} label={speechText.label} lang={speechText.lang} onClose={stopSpeech} /> : null}
+      {speechText ? (
+        <SpeechPlayer
+          text={speechText.text}
+          label={speechText.label}
+          lang={speechText.lang}
+          onClose={stopSpeech}
+        />
+      ) : null}
 
       {copyDialogOpen ? (
         <div
@@ -1000,10 +1293,7 @@ function ReaderShell() {
         </div>
       ) : null}
 
-      <SettingsDialog
-        open={settingsOpen}
-        onOpenChange={setSettingsOpen}
-      />
+      <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
     </div>
   );
 }
@@ -1024,9 +1314,9 @@ function TranslatePanel({
   className?: string;
 }) {
   const [copied, setCopied] = useState(false);
-  const visible = current ?? (history[0]
-    ? { source: history[0].source, translation: history[0].translation }
-    : null);
+  const visible =
+    current ??
+    (history[0] ? { source: history[0].source, translation: history[0].translation } : null);
 
   return (
     <aside
@@ -1068,15 +1358,33 @@ function TranslatePanel({
             <section>
               <p className="mb-1.5 text-[11px] font-medium text-subtle">Original</p>
               <div className="flex items-start justify-between gap-2">
-                <p dir="auto" className="text-pretty text-sm leading-relaxed text-muted">{visible.source}</p>
-                <Button variant="ghost" size="icon-sm" aria-label="Read original" onClick={() => onSpeak(visible.source, "Original")}><Volume2 className="size-4" /></Button>
+                <p dir="auto" className="text-pretty text-sm leading-relaxed text-muted">
+                  {visible.source}
+                </p>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Read original"
+                  onClick={() => onSpeak(visible.source, "Original")}
+                >
+                  <Volume2 className="size-4" />
+                </Button>
               </div>
             </section>
             <section>
               <p className="mb-1.5 text-[11px] font-medium text-subtle">Translation</p>
               <div className="flex items-start justify-between gap-2">
-                <p dir="auto" className="text-pretty text-base leading-relaxed">{visible.translation}</p>
-                <Button variant="ghost" size="icon-sm" aria-label="Read translation" onClick={() => onSpeak(visible.translation, "Translation")}><Volume2 className="size-4" /></Button>
+                <p dir="auto" className="text-pretty text-base leading-relaxed">
+                  {visible.translation}
+                </p>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Read translation"
+                  onClick={() => onSpeak(visible.translation, "Translation")}
+                >
+                  <Volume2 className="size-4" />
+                </Button>
               </div>
             </section>
           </div>
@@ -1175,16 +1483,26 @@ function SettingsDialog({
                 <div className="flex items-center justify-between gap-3 rounded-xl bg-bg px-3 py-3 shadow-[var(--shadow-border)]">
                   <div>
                     <p className="text-sm font-medium">Auto paragraph grouping</p>
-                    <p className="text-[11px] text-subtle">Recognize scanned pages when you open them.</p>
+                    <p className="text-[11px] text-subtle">
+                      Recognize scanned pages when you open them.
+                    </p>
                   </div>
-                  <Switch checked={autoOcr} onCheckedChange={setAutoOcr} aria-label="Auto paragraph grouping" />
+                  <Switch
+                    checked={autoOcr}
+                    onCheckedChange={setAutoOcr}
+                    aria-label="Auto paragraph grouping"
+                  />
                 </div>
                 <div className="flex items-center justify-between gap-3 rounded-xl bg-bg px-3 py-3 shadow-[var(--shadow-border)]">
                   <div>
                     <p className="text-sm font-medium">Auto-translate</p>
                     <p className="text-[11px] text-subtle">Translate each page when you open it.</p>
                   </div>
-                  <Switch checked={autoTranslate} onCheckedChange={setAutoTranslate} aria-label="Auto-translate" />
+                  <Switch
+                    checked={autoTranslate}
+                    onCheckedChange={setAutoTranslate}
+                    aria-label="Auto-translate"
+                  />
                 </div>
               </div>
               <div className="flex flex-col items-stretch gap-2 rounded-xl bg-bg px-3 py-3 shadow-[var(--shadow-border)] sm:flex-row sm:items-center sm:justify-between sm:gap-3">
@@ -1218,7 +1536,11 @@ function SettingsDialog({
                   <p className="text-sm font-medium">Dark PDF mode</p>
                   <p className="text-[11px] text-subtle">Apply dark rendering to the PDF only.</p>
                 </div>
-                <Switch checked={pdfDarkMode} onCheckedChange={setPdfDarkMode} aria-label="Dark PDF mode" />
+                <Switch
+                  checked={pdfDarkMode}
+                  onCheckedChange={setPdfDarkMode}
+                  aria-label="Dark PDF mode"
+                />
               </div>
               <div className="flex items-center justify-between gap-3 rounded-xl bg-bg px-3 py-3 shadow-[var(--shadow-border)] sm:hidden">
                 <p className="text-sm font-medium">Page size</p>
@@ -1300,10 +1622,15 @@ function FieldSelect({
         className="flex h-11 w-full items-center justify-between rounded-xl border border-border bg-bg-elevated px-3 text-start text-sm text-fg shadow-[var(--shadow-border)] outline-none transition-colors hover:border-accent/55 focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/25"
       >
         <span>{selected?.label}</span>
-        <ChevronDown className={cn("size-4 text-subtle transition-transform", open && "rotate-180")} />
+        <ChevronDown
+          className={cn("size-4 text-subtle transition-transform", open && "rotate-180")}
+        />
       </button>
       {open ? (
-        <div className="language-options absolute inset-x-0 top-full z-[70] mt-2 max-h-60 overflow-auto rounded-xl p-1.5" role="listbox">
+        <div
+          className="language-options absolute inset-x-0 top-full z-[70] mt-2 max-h-60 overflow-auto rounded-xl p-1.5"
+          role="listbox"
+        >
           {options.map((option) => (
             <button
               key={option.code}

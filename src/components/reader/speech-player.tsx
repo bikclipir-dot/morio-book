@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { LoaderCircle, Pause, Play, RotateCcw, RotateCw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { isDesktopApp } from "@/lib/desktop-translation";
+import { isNativeSpeechApp, synthesizeSpeech } from "@/lib/native-offline";
 import { getRecommendedPiperVoice } from "@/lib/piper-voices";
 import { useSettings } from "@/lib/store";
 
@@ -36,7 +36,7 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
   const speechRate = useSettings((state) => state.speechRate);
   const piperVoiceIds = useSettings((state) => state.piperVoiceIds);
   const piperVoiceCatalog = useSettings((state) => state.piperVoiceCatalog);
-  const desktop = isDesktopApp();
+  const desktop = isNativeSpeechApp();
   const piperLanguage = (lang === "auto" ? "en" : lang).slice(0, 2).toLowerCase();
   const piperVoiceId =
     piperVoiceIds[piperLanguage] ?? getRecommendedPiperVoice(piperVoiceCatalog, piperLanguage)?.id;
@@ -52,14 +52,12 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
     setStatus("Preparing voice…");
 
     if (desktop) {
-      const synthesize = window.electronAPI?.synthesizeSpeech;
-      if (!synthesize) {
-        setError("Offline voice engine is not available.");
-        return () => {
-          active = false;
-        };
-      }
-      void synthesize({ text, language: piperLanguage, voiceId: piperVoiceId, speed: speechRate })
+      void synthesizeSpeech({
+        text,
+        language: piperLanguage,
+        voiceId: piperVoiceId,
+        speed: speechRate,
+      })
         .then((result) => {
           if (!active) return;
           const bytes = Uint8Array.from(atob(result.audioBase64), (character) =>
