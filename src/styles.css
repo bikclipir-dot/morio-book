@@ -18,6 +18,17 @@
 }@font-face {
   font-family: "roboto";
   src: url("/standard_fonts/RobotoMono-VariableFont_wght.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Kawkab Mono";
+  src: url("/standard_fonts/KawkabMono-Regular.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
 }
 
 @custom-variant dark (&:where(.dark, .dark *));
@@ -404,13 +415,15 @@
 .translated-block {
   position: absolute;
   z-index: 3;
+  display: block;
   box-sizing: border-box;
   overflow: hidden;
-  padding: 0 0.28em;
+  padding: 0;
   background: color-mix(in srgb, var(--translation-paper) 94%, var(--accent));
   color: var(--translation-ink);
-  font-family: "Vazirmatn", sans-serif;
-  white-space: nowrap;
+  font-family: "Kawkab Mono", "roboto", "Noto Sans Mono", monospace;
+  font-variant-ligatures: none;
+  white-space: pre;
   user-select: text;
 }
 
@@ -419,7 +432,8 @@
   box-sizing: border-box;
   padding: 0;
   position: absolute;
-  font-family: roboto;
+  font-family: "Kawkab Mono", "roboto", "Noto Sans Mono", monospace;
+  font-variant-ligatures: none;
   font-weight: 600;
   color: #00000000;
 }
@@ -444,7 +458,8 @@
   background: color-mix(in srgb, var(--translation-paper) 94%, var(--accent));
   box-decoration-break: clone;
   color: var(--translation-ink) !important;
-  font-family: "Vazirmatn", sans-serif !important;
+  font-family: "Kawkab Mono", "roboto", "Noto Sans Mono", monospace !important;
+  font-variant-ligatures: none;
   font-style: normal !important;
   font-weight: 400 !important;
   -webkit-box-decoration-break: clone;
