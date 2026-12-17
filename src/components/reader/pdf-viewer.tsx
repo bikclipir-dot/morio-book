@@ -35,6 +35,49 @@ export type TextBlock = {
   color: string;
 };
 
+const MONO_TRANSLATION_FONT = '"Kawkab Mono", "roboto", "Noto Sans Mono", monospace';
+const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function countGraphemes(text: string) {
+  return Array.from(graphemeSegmenter.segment(text)).length;
+}
+
+function distributeTranslationByLine(translation: string, sourceWeights: number[]) {
+  if (!sourceWeights.length) return [];
+  const tokens = translation.match(/\S+\s*/gu) ?? [translation];
+  const chunks = sourceWeights.map(() => "");
+  const totalWeight = sourceWeights.reduce((sum, weight) => sum + weight, 0);
+  const translationLength = Math.max(1, countGraphemes(translation));
+  let consumedLength = 0;
+
+  for (const token of tokens) {
+    const tokenLength = countGraphemes(token);
+    const midpoint = (consumedLength + tokenLength / 2) / translationLength;
+    let cumulativeWeight = 0;
+    let targetIndex = sourceWeights.length - 1;
+    for (let index = 0; index < sourceWeights.length; index += 1) {
+      cumulativeWeight += sourceWeights[index];
+      if (midpoint <= cumulativeWeight / totalWeight) {
+        targetIndex = index;
+        break;
+      }
+    }
+    chunks[targetIndex] += token;
+    consumedLength += tokenLength;
+  }
+
+  return chunks;
+}
+
+function fitMonospaceFontSize(text: string, width: number, height: number, fitHeight = true) {
+  const context = document.createElement("canvas").getContext("2d");
+  if (context) context.font = `100px ${MONO_TRANSLATION_FONT}`;
+  const fontSize = context
+    ? width / Math.max(context.measureText(text).width / 100, 0.01)
+    : width / Math.max(1, countGraphemes(text));
+  return fitHeight ? Math.min(height, fontSize) : fontSize;
+}
+
 type PdfViewerProps = {
   source: string | ArrayBuffer | null;
   page: number;
@@ -394,8 +437,9 @@ export function PdfViewer({
     const pageElement = pageRef.current;
     if (!textLayer || !pageElement) return;
 
-    const spans = Array.from(textLayer.querySelectorAll<HTMLElement>("span"));
-    for (const span of spans) {
+    textLayer.querySelectorAll(".translated-text-line").forEach((line) => line.remove());
+    const sourceSpans = Array.from(textLayer.querySelectorAll<HTMLElement>("span"));
+    for (const span of sourceSpans) {
       const originalText = span.dataset.originalText;
       const originalStyle = span.dataset.originalStyle;
       if (originalText !== undefined) span.textContent = originalText;
@@ -413,87 +457,113 @@ export function PdfViewer({
 
     if (!translatedBlocks?.length || ocrBlocks.length) return;
 
-    const pageBounds = pageElement.getBoundingClientRect();
-    const scale = pageBounds.width / Math.max(pageSize.width, 1);
-    const assignedSpans = new Set<HTMLElement>();
-    const sourceTexts = spans.map((span) => span.textContent ?? "");
-    const normalizeSource = (text: string) => text.normalize("NFKC").replace(/\s/gu, "");
-    let sourceSpanCursor = 0;
-    textLayer.classList.add("native-translation-active");
+    let cancelled = false;
+    const applyTranslations = async () => {
+      await Promise.all([
+        document.fonts.load('100px "Kawkab Mono"'),
+        document.fonts.load('100px roboto'),
+      ]);
+      if (cancelled) return;
 
-    for (const block of translatedBlocks) {
-      const translationTokens = block.translation.match(/\S+\s*/gu) ?? [];
-      if (!translationTokens.length) continue;
+      const spans = Array.from(textLayer.querySelectorAll<HTMLElement>("span"));
+      const pageBounds = pageElement.getBoundingClientRect();
+      const scale = pageBounds.width / Math.max(pageSize.width, 1);
+      const assignedSpans = new Set<HTMLElement>();
+      const sourceTexts = spans.map((span) => span.textContent ?? "");
+      const normalizeSource = (text: string) => text.normalize("NFKC").replace(/\s/gu, "");
+      let sourceSpanCursor = 0;
 
-      let matchingSpans: HTMLElement[] = [];
-      const targetSource = normalizeSource(block.text);
-      for (let start = sourceSpanCursor; start < spans.length && targetSource; start += 1) {
-        let accumulatedSource = "";
-        for (let end = start; end < spans.length; end += 1) {
-          accumulatedSource += normalizeSource(sourceTexts[end]);
-          if (accumulatedSource === targetSource) {
-            matchingSpans = spans.slice(start, end + 1).filter((span) => !assignedSpans.has(span));
-            sourceSpanCursor = end + 1;
-            break;
+      for (const block of translatedBlocks) {
+        const translationTokens = block.translation.match(/\S+\s*/gu) ?? [];
+        if (!translationTokens.length) continue;
+
+        let matchingSpans: HTMLElement[] = [];
+        const targetSource = normalizeSource(block.text);
+        for (let start = sourceSpanCursor; start < spans.length && targetSource; start += 1) {
+          let accumulatedSource = "";
+          for (let end = start; end < spans.length; end += 1) {
+            accumulatedSource += normalizeSource(sourceTexts[end]);
+            if (accumulatedSource === targetSource) {
+              matchingSpans = spans.slice(start, end + 1).filter((span) => !assignedSpans.has(span));
+              sourceSpanCursor = end + 1;
+              break;
+            }
+            if (accumulatedSource.length >= targetSource.length) break;
           }
-          if (accumulatedSource.length >= targetSource.length) break;
+          if (matchingSpans.length) break;
         }
-        if (matchingSpans.length) break;
-      }
 
-      if (!matchingSpans.length) {
-        const left = pageBounds.left + block.rect.left * scale;
-        const top = pageBounds.top + block.rect.top * scale;
-        const right = left + block.rect.width * scale;
-        const bottom = top + block.rect.height * scale;
-        matchingSpans = spans.filter((span) => {
-          if (assignedSpans.has(span)) return false;
+        if (!matchingSpans.length) {
+          const left = pageBounds.left + block.rect.left * scale;
+          const top = pageBounds.top + block.rect.top * scale;
+          const right = left + block.rect.width * scale;
+          const bottom = top + block.rect.height * scale;
+          matchingSpans = spans.filter((span) => {
+            if (assignedSpans.has(span)) return false;
+            const bounds = span.getBoundingClientRect();
+            const centerX = bounds.left + bounds.width / 2;
+            const centerY = bounds.top + bounds.height / 2;
+            return centerX >= left - scale && centerX <= right + scale && centerY >= top - scale && centerY <= bottom + scale;
+          });
+        }
+        if (!matchingSpans.length) continue;
+
+        const lineGroups: Array<{ spans: HTMLElement[]; bounds: DOMRect; centerY: number }> = [];
+        for (const span of matchingSpans) {
           const bounds = span.getBoundingClientRect();
-          const centerX = bounds.left + bounds.width / 2;
           const centerY = bounds.top + bounds.height / 2;
-          return centerX >= left - scale && centerX <= right + scale && centerY >= top - scale && centerY <= bottom + scale;
+          const line = lineGroups.find((candidate) => Math.abs(candidate.centerY - centerY) <= Math.max(2, scale * 2));
+          if (line) {
+            line.spans.push(span);
+            const left = Math.min(line.bounds.left, bounds.left);
+            const top = Math.min(line.bounds.top, bounds.top);
+            const right = Math.max(line.bounds.right, bounds.right);
+            const bottom = Math.max(line.bounds.bottom, bounds.bottom);
+            line.bounds = new DOMRect(left, top, right - left, bottom - top);
+          } else {
+            lineGroups.push({ spans: [span], bounds, centerY });
+          }
+        }
+
+        const lineWeights = lineGroups.map((line) => Math.max(1, countGraphemes(
+          line.spans.map((span) => span.textContent ?? "").join("").replace(/\s/gu, ""),
+        )));
+        const chunks = distributeTranslationByLine(block.translation, lineWeights);
+        textLayer.classList.add("native-translation-active");
+
+        lineGroups.forEach((line, index) => {
+          const text = chunks[index];
+          if (!text.trim()) return;
+          line.spans.forEach((span) => assignedSpans.add(span));
+          const lineWidth = line.bounds.width / scale;
+          const lineHeight = line.bounds.height / scale;
+          const fontSize = fitMonospaceFontSize(text, lineWidth, lineHeight);
+          const translatedLine = document.createElement("span");
+          translatedLine.className = "translated-text-span translated-text-line";
+          translatedLine.textContent = text;
+          translatedLine.setAttribute("aria-label", text);
+          translatedLine.setAttribute("dir", "auto");
+          Object.assign(translatedLine.style, {
+            left: `${(line.bounds.left - pageBounds.left) / scale}px`,
+            top: `${(line.bounds.top - pageBounds.top) / scale}px`,
+            width: `${lineWidth}px`,
+            height: `${lineHeight}px`,
+            fontSize: `${fontSize}px`,
+            lineHeight: `${lineHeight}px`,
+            fontFamily: MONO_TRANSLATION_FONT,
+            whiteSpace: "pre",
+            overflow: "hidden",
+            transform: "none",
+          });
+          textLayer.appendChild(translatedLine);
         });
       }
-      if (!matchingSpans.length) continue;
+    };
 
-      const weights = matchingSpans.map((span) => {
-        const sourceText = span.dataset.originalText ?? span.textContent ?? "";
-        span.dataset.originalText = sourceText;
-        span.dataset.originalStyle ??= span.getAttribute("style") ?? "";
-        const sourceBounds = span.getBoundingClientRect();
-        const transform = new DOMMatrixReadOnly(getComputedStyle(span).transform);
-        const horizontalScale = Math.hypot(transform.a, transform.b) || 1;
-        span.style.width = `${sourceBounds.width / (scale * horizontalScale)}px`;
-        span.style.overflow = "hidden";
-        assignedSpans.add(span);
-        return Math.max(1, Array.from(sourceText.replace(/\s/gu, "")).length);
-      });
-      const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
-      const translatedLength = Array.from(block.translation).length;
-      const chunks = matchingSpans.map(() => "");
-      let consumedLength = 0;
-      for (const token of translationTokens) {
-        const midpoint = (consumedLength + Array.from(token).length / 2) / Math.max(translatedLength, 1);
-        let cumulativeWeight = 0;
-        let targetIndex = weights.length - 1;
-        for (let index = 0; index < weights.length; index += 1) {
-          cumulativeWeight += weights[index];
-          if (midpoint <= cumulativeWeight / totalWeight) {
-            targetIndex = index;
-            break;
-          }
-        }
-        chunks[targetIndex] += token;
-        consumedLength += Array.from(token).length;
-      }
-
-      matchingSpans.forEach((span, index) => {
-        span.textContent = chunks[index];
-        span.classList.add("translated-text-span");
-        span.setAttribute("aria-label", chunks[index]);
-        span.setAttribute("dir", "auto");
-      });
-    }
+    void applyTranslations();
+    return () => {
+      cancelled = true;
+    };
   }, [ocrBlocks.length, pageSize, textLayerRevision, translatedBlocks]);
 
   const selectionPointRef = useRef({ x: 0, y: 0 });
@@ -678,34 +748,42 @@ export function PdfViewer({
             ref={textLayerRef}
             className={cn("textLayer", translatedBlocks?.length && ocrBlocks.length > 0 && "translated-source-hidden")}
           />
-          {ocrBlocks.length > 0 && translatedBlocks?.map((block, index) => {
-            const blockWidth = Math.max(block.rect.width, 24);
-            const originalFontSize = Math.max(block.fontSize, 10);
-            const estimatedWidth = block.translation.length * originalFontSize * 0.56;
-            const fittedFontSize = estimatedWidth > blockWidth
-              ? Math.max(7, (blockWidth / Math.max(estimatedWidth, 1)) * originalFontSize)
-              : originalFontSize;
-            return (
-              <div
-                key={`${index}-${block.text.slice(0, 12)}`}
-                className="translated-block"
-                dir="auto"
-                aria-label="Translated paragraph"
-                style={{
-                  left: block.rect.left,
-                  top: block.rect.top,
-                  width: blockWidth,
-                  height: Math.max(block.rect.height, 1),
-                  lineHeight: `${block.paragraphSignature?.startsWith("ocr-") ? Math.max(block.rect.height, 1) : fittedFontSize}px`,
-                  fontSize: fittedFontSize,
-                  fontFamily: "Vazirmatn",
-                  fontWeight: block.fontWeight,
-                  fontStyle: block.fontStyle,
-                }}
-              >
-                {block.translation}
-              </div>
+          {ocrBlocks.length > 0 && translatedBlocks?.flatMap((block, blockIndex) => {
+            const lines = block.parts?.length
+              ? block.parts
+              : [{ text: block.text, rect: block.rect, fontSize: block.fontSize }];
+            const chunks = distributeTranslationByLine(
+              block.translation,
+              lines.map((line) => Math.max(1, countGraphemes(line.text.replace(/\s/gu, "")))),
             );
+
+            return lines.map((line, lineIndex) => {
+              const text = chunks[lineIndex] ?? "";
+              if (!text.trim()) return null;
+              const width = Math.max(line.rect.width, 1);
+              const height = Math.max(line.rect.height, 1);
+              const fontSize = fitMonospaceFontSize(text, width, height, false);
+
+              return (
+                <span
+                  key={`${blockIndex}-${lineIndex}-${block.text.slice(0, 12)}`}
+                  className="translated-block"
+                  dir="auto"
+                  aria-label={text}
+                  style={{
+                    left: line.rect.left,
+                    top: line.rect.top,
+                    width,
+                    height,
+                    lineHeight: `${height}px`,
+                    fontSize,
+                    fontFamily: MONO_TRANSLATION_FONT,
+                  }}
+                >
+                  {text}
+                </span>
+              );
+            });
           })}
           {ocrBlocks.length ? (
             <div
@@ -718,11 +796,7 @@ export function PdfViewer({
                   const lineText = line.text.trim();
                   const lineWidth = Math.max(line.rect.width, 1);
                   const lineHeight = Math.max(line.rect.height, 1);
-                  const estimatedTextWidth = lineText.length * 0.6;
-                  const fittedFontSize = Math.max(
-                    4,
-                    Math.min(lineWidth / estimatedTextWidth),
-                  );
+                  const fittedFontSize = fitMonospaceFontSize(lineText, lineWidth, lineHeight, false);
                   return (
                     <span
                       key={`${block.paragraphSignature ?? blockIndex}-${lineIndex}`}
