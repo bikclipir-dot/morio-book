@@ -72,7 +72,9 @@
   },
   "dependencies": {
     "@capacitor/android": "^9.2.0",
+    "@capacitor/app": "^9.0.2",
     "@capacitor/core": "^9.2.0",
+    "@capacitor/status-bar": "^9.0.2",
     "@electric-sql/pglite": "^0.5.4",
     "@llamaindex/liteparse-wasm": "^2.23.3",
     "@radix-ui/react-dialog": "^1.1.15",
