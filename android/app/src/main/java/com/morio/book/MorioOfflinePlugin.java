@@ -1,6 +1,10 @@
 package com.morio.book;
 
 import java.util.Iterator;
+import android.graphics.Color;
+import android.os.Build;
+import android.view.View;
+import android.view.Window;
 import android.util.Base64;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -54,6 +58,25 @@ public class MorioOfflinePlugin extends Plugin {
     private static final String[] LANGUAGE_CODES = {"en", "fa", "ar", "tr", "fr", "de", "es", "ru", "zh", "ja", "ko", "it", "pt", "hi", "ur", "ku", "az", "nl", "pl"};
     private static final String[] LANGUAGE_NAMES = {"English", "Persian", "Arabic", "Turkish", "French", "German", "Spanish", "Russian", "Chinese", "Japanese", "Korean", "Italian", "Portuguese", "Hindi", "Urdu", "Kurdish", "Azerbaijani", "Dutch", "Polish"};
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+
+    @PluginMethod
+    public void setSystemBarTheme(PluginCall call) {
+        boolean dark = call.getBoolean("dark", false);
+        getActivity().runOnUiThread(() -> {
+            Window window = getActivity().getWindow();
+            window.setStatusBarColor(Color.parseColor(dark ? "#08253f" : "#1688e8"));
+            window.setNavigationBarColor(Color.parseColor(dark ? "#12110f" : "#f3efe6"));
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                window.setNavigationBarContrastEnforced(false);
+            }
+            View decor = window.getDecorView();
+            int flags = decor.getSystemUiVisibility();
+            flags &= ~(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+            if (!dark) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            decor.setSystemUiVisibility(flags);
+            call.resolve();
+        });
+    }
 
     @PluginMethod
     public void getOfflineLanguages(PluginCall call) {

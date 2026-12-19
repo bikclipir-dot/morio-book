@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { LoaderCircle, Pause, Play, RotateCcw, RotateCw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { isNativeSpeechApp, synthesizeSpeech } from "@/lib/native-offline";
+import { isDesktopApp, synthesizeSpeech } from "@/lib/native-offline";
 import { getRecommendedPiperVoice } from "@/lib/piper-voices";
 import { useSettings } from "@/lib/store";
 
@@ -22,43 +22,6 @@ function formatTime(seconds: number) {
   return `${Math.floor(safeSeconds / 60)}:${String(safeSeconds % 60).padStart(2, "0")}`;
 }
 
-function splitSpeechText(text: string, maxLength = 420) {
-  const sentences = text.match(/[^.!?。！？\n]+[.!?。！？\n]*/gu) ?? [text];
-  const chunks: string[] = [];
-  let current = "";
-  const appendWords = (value: string) => {
-    for (const word of value.trim().split(/\s+/u)) {
-      if (!word) continue;
-      const next = current ? `${current} ${word}` : word;
-      if (next.length > maxLength && current) {
-        chunks.push(current);
-        current = word;
-      } else {
-        current = next;
-      }
-    }
-  };
-
-  for (const sentence of sentences) {
-    const trimmed = sentence.trim();
-    if (!trimmed) continue;
-    if (trimmed.length > maxLength) {
-      appendWords(trimmed);
-      continue;
-    }
-    const next = current ? `${current} ${trimmed}` : trimmed;
-    if (next.length > maxLength && current) {
-      chunks.push(current);
-      current = trimmed;
-    } else {
-      current = next;
-    }
-  }
-
-  if (current) chunks.push(current);
-  return chunks.length ? chunks : [text];
-}
-
 const barClass =
   "fixed inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-[55] mx-auto flex max-w-xl items-center gap-1 rounded-2xl border border-white/15 bg-[var(--header)]/95 p-1.5 text-white shadow-[var(--shadow-float)] backdrop-blur-xl";
 
@@ -70,15 +33,13 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
-  const [chunkIndex, setChunkIndex] = useState(0);
   const speechRate = useSettings((state) => state.speechRate);
   const piperVoiceIds = useSettings((state) => state.piperVoiceIds);
   const piperVoiceCatalog = useSettings((state) => state.piperVoiceCatalog);
-  const desktop = isNativeSpeechApp();
+  const desktop = isDesktopApp();
   const piperLanguage = (lang === "auto" ? "en" : lang).slice(0, 2).toLowerCase();
   const piperVoiceId =
     piperVoiceIds[piperLanguage] ?? getRecommendedPiperVoice(piperVoiceCatalog, piperLanguage)?.id;
-  const speechChunks = useMemo(() => splitSpeechText(text), [text]);
   const usesAudioElement = desktop;
   const audioRef = useRef<HTMLAudioElement>(null);
 
@@ -90,11 +51,11 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
     setProgress(null);
     setCurrentTime(0);
     setDuration(0);
-    setStatus(`Preparing voice ${chunkIndex + 1} of ${speechChunks.length}…`);
+    setStatus("Preparing voice…");
 
     if (desktop) {
       void synthesizeSpeech({
-        text: speechChunks[chunkIndex] ?? text,
+        text,
         language: piperLanguage,
         voiceId: piperVoiceId,
         speed: speechRate,
@@ -147,7 +108,7 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
       active = false;
       speech.cancel();
     };
-  }, [chunkIndex, desktop, lang, onClose, piperLanguage, piperVoiceId, speechChunks, speechRate, text]);
+  }, [desktop, lang, onClose, piperLanguage, piperVoiceId, speechRate, text]);
 
   useEffect(() => {
     if (!audioUrl) return;
@@ -231,14 +192,7 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
             )
           }
           onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
-          onEnded={() => {
-            if (chunkIndex + 1 < speechChunks.length) {
-              setChunkIndex((current) => current + 1);
-              setCurrentTime(0);
-            } else {
-              onClose();
-            }
-          }}
+          onEnded={onClose}
           onPause={() => setPlaying(false)}
           onPlay={() => setPlaying(true)}
         />

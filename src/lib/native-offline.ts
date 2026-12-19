@@ -27,6 +27,7 @@ type MorioOfflinePlugin = {
   getPiperVoices(): Promise<{ voices: PiperVoice[] }>;
   downloadPiperVoice(input: { voiceId: string }): Promise<void>;
   synthesizeSpeech(input: SpeechInput): Promise<SpeechOutput>;
+  setSystemBarTheme(input: { dark: boolean }): Promise<void>;
   addListener(
     eventName: "offlineDownloadProgress",
     listener: (progress: OfflineDownloadProgress) => void,
@@ -37,6 +38,10 @@ const nativeOffline = registerPlugin<MorioOfflinePlugin>("MorioOffline");
 
 export function isAndroidApp() {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android";
+}
+
+export async function setAndroidSystemBarTheme(dark: boolean) {
+  if (isAndroidApp()) await nativeOffline.setSystemBarTheme({ dark });
 }
 
 export function supportsOfflineTranslation() {
