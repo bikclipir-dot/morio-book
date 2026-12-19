@@ -757,7 +757,7 @@ export function PdfViewer({
               if (!text.trim()) return null;
               const width = Math.max(line.rect.width, 1);
               const height = Math.max(line.rect.height, 1);
-              const fontSize = fitFontSize(text, width, height, '"Vazirmatn", sans-serif', false);
+              const fontSize = fitFontSize(text, width, height, '"Vazirmatn", sans-serif', false)-2;
 
               return (
                 <span
@@ -791,7 +791,11 @@ export function PdfViewer({
                   const lineText = line.text.trim();
                   const lineWidth = Math.max(line.rect.width, 1);
                   const lineHeight = Math.max(line.rect.height, 1);
-                  const fittedFontSize = fitFontSize(lineText, lineWidth, lineHeight, MONO_OCR_FONT, false);
+                  const estimatedTextWidth = lineText.length * 0.6;
+                  const fittedFontSize = Math.max(
+                    4,
+                    Math.min(lineWidth / estimatedTextWidth),
+                  );
                   return (
                     <span
                       key={`${block.paragraphSignature ?? blockIndex}-${lineIndex}`}

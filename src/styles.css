@@ -172,9 +172,11 @@
 }
 
 .translation-action {
-  color: #fff;
+  color: var(--muted);
 }
-
+.mobile-pagecontrol{
+  bottom: max(5.5rem, calc(env(safe-area-inset-bottom) + 5rem));
+}
 .translation-action:hover {
   background: rgba(255, 255, 255, 0.16);
 }
@@ -242,7 +244,6 @@
 .mobile-dock {
   bottom: max(0.5rem, env(safe-area-inset-bottom));
   padding-bottom: 0.5rem;
-  box-shadow: 0 12px 32px -16px color-mix(in srgb, var(--fg) 48%, transparent);
 }
 
 .zoom-indicator {
@@ -257,8 +258,8 @@
 
 .mobile-dock-icon {
   display: inline-flex;
-  width: 2.75rem;
-  height: 2.75rem;
+  width: 2.5rem;
+  height: 2.5rem;
   align-items: center;
   justify-content: center;
   border-radius: 999px;
