@@ -1,5 +1,6 @@
 package com.morio.book;
 
+import java.util.Iterator;
 import android.util.Base64;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -245,7 +246,9 @@ public class MorioOfflinePlugin extends Plugin {
             try {
                 JSONObject manifest = readPiperManifest();
                 List<JSONObject> voices = new ArrayList<>();
-                for (String id : manifest.keySet()) {
+                Iterator<String> keys = manifest.keys();
+                while (keys.hasNext()) {
+                    String id = keys.next();
                     JSONObject voice = manifest.optJSONObject(id);
                     if (voice == null || !id.matches("[A-Za-z0-9_-]{1,100}")) continue;
                     JSONObject language = voice.optJSONObject("language");
@@ -421,7 +424,9 @@ public class MorioOfflinePlugin extends Plugin {
 
     private String findFile(JSONObject files, String suffix) {
         if (files == null) return null;
-        for (String path : files.keySet()) {
+        Iterator<String> keys = files.keys();
+        while (keys.hasNext()) {
+            String path = keys.next();
             if (path.endsWith(suffix) && safeRelativePath(path)) return path;
         }
         return null;
@@ -493,7 +498,9 @@ public class MorioOfflinePlugin extends Plugin {
         JSONObject phonemes = config.optJSONObject("phoneme_id_map");
         if (phonemes == null) throw new IllegalArgumentException("Piper model is missing its phoneme table.");
         Map<Integer, String> tokens = new HashMap<>();
-        for (String token : phonemes.keySet()) {
+        Iterator<String> keys = phonemes.keys();
+        while (keys.hasNext()) {
+            String token = keys.next();
             JSONArray ids = phonemes.optJSONArray(token);
             if (ids == null || ids.length() == 0) continue;
             int tokenId = ids.optInt(0, -1);
@@ -512,7 +519,9 @@ public class MorioOfflinePlugin extends Plugin {
     private JSONObject resolveVoice(String language, String requestedId) throws Exception {
         JSONObject manifest = readPiperManifest();
         List<JSONObject> voices = new ArrayList<>();
-        for (String id : manifest.keySet()) {
+        Iterator<String> keys = manifest.keys();
+        while (keys.hasNext()) {
+            String id = keys.next();
             JSONObject voice = manifest.optJSONObject(id);
             if (voice == null) continue;
             JSONObject languageData = voice.optJSONObject("language");
