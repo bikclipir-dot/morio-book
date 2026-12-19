@@ -91,7 +91,6 @@ type PdfViewerProps = {
   onPageImage?: (image: Blob, pageWidth: number, pageHeight: number, pageNumber: number) => void;
   onTextItems?: (items: string[]) => void;
   onTextBlocks?: (blocks: TextBlock[], pageNumber: number) => void;
-  onSwipePage?: (direction: "previous" | "next") => void;
   translatedBlocks?: Array<TextBlock & { translation: string }> | null;
   ocrBlocks?: TextBlock[];
   ocrRunning?: boolean;
@@ -111,7 +110,6 @@ export function PdfViewer({
   onPageImage,
   onTextItems,
   onTextBlocks,
-  onSwipePage,
   translatedBlocks,
   ocrBlocks = [],
   ocrRunning = false,
@@ -647,19 +645,7 @@ export function PdfViewer({
 
   function handlePointerEnd(event: PointerEvent<HTMLDivElement>) {
     selectionPointRef.current = { x: event.clientX, y: event.clientY };
-    const swipe = swipeStartRef.current;
-    const target = event.target as HTMLElement | null;
     handlePointerUp(event);
-    if (event.pointerType === "touch" && swipe?.pointerId === event.pointerId && pointersRef.current.size === 0) {
-      swipeStartRef.current = null;
-      const deltaX = event.clientX - swipe.x;
-      const deltaY = event.clientY - swipe.y;
-      const startsOnControl = Boolean(target?.closest("button, input, select, textarea, [data-no-page-swipe]"));
-      if (!startsOnControl && Math.abs(deltaX) >= 64 && Math.abs(deltaX) > Math.abs(deltaY) * 1.3) {
-        onSwipePage?.(deltaX < 0 ? "next" : "previous");
-      }
-    }
-    if (pointersRef.current.size === 0) swipeStartRef.current = null;
     scheduleSelectionCommit();
   }
 
@@ -683,7 +669,6 @@ export function PdfViewer({
 
   const pinchRef = useRef<{ distance: number; zoom: number } | null>(null);
   const pointersRef = useRef(new Map<number, { x: number; y: number }>());
-  const swipeStartRef = useRef<{ x: number; y: number; pointerId: number } | null>(null);
 
   function handleWheel(event: WheelEvent<HTMLDivElement>) {
     if (!event.ctrlKey) return;
@@ -693,9 +678,6 @@ export function PdfViewer({
 
   function handlePointerDown(event: PointerEvent<HTMLDivElement>) {
     selectionPointRef.current = { x: event.clientX, y: event.clientY };
-    if (event.pointerType === "touch" && pointersRef.current.size === 0) {
-      swipeStartRef.current = { x: event.clientX, y: event.clientY, pointerId: event.pointerId };
-    }
     pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (pointersRef.current.size === 2) {
       const points = [...pointersRef.current.values()];
@@ -727,7 +709,7 @@ export function PdfViewer({
       ref={scrollerRef}
       dir="ltr"
       className={cn("relative min-h-0 flex-1 overflow-auto bg-bg-subtle", className)}
-      style={{ touchAction: "pan-y", overscrollBehavior: "contain" }}
+      style={{ touchAction: "auto", overscrollBehavior: "contain" }}
       onMouseUp={handleMouseUp}
       onWheel={handleWheel}
       onPointerDown={handlePointerDown}
@@ -775,7 +757,7 @@ export function PdfViewer({
               if (!text.trim()) return null;
               const width = Math.max(line.rect.width, 1);
               const height = Math.max(line.rect.height, 1);
-              const fontSize = fitFontSize(text, width, height, '"Vazirmatn", sans-serif', false);
+              const fontSize = fitFontSize(text, width, height, '"Vazirmatn", sans-serif', false)-2;
 
               return (
                 <span
@@ -809,7 +791,11 @@ export function PdfViewer({
                   const lineText = line.text.trim();
                   const lineWidth = Math.max(line.rect.width, 1);
                   const lineHeight = Math.max(line.rect.height, 1);
-                  const fittedFontSize = fitFontSize(lineText, lineWidth, lineHeight, MONO_OCR_FONT, false);
+                  const estimatedTextWidth = lineText.length * 0.6;
+                  const fittedFontSize = Math.max(
+                    4,
+                    Math.min(lineWidth / estimatedTextWidth),
+                  );
                   return (
                     <span
                       key={`${block.paragraphSignature ?? blockIndex}-${lineIndex}`}

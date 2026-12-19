@@ -2,11 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Download, LoaderCircle, RefreshCw, Search, Star, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { type OfflineDownloadProgress, type PiperVoice } from "@/lib/desktop-translation";
 import {
-  isDesktopApp,
-  type OfflineDownloadProgress,
-  type PiperVoice,
-} from "@/lib/desktop-translation";
+  downloadPiperVoice,
+  getPiperVoices,
+  onOfflineDownloadProgress,
+  supportsPiperSpeech,
+} from "@/lib/native-offline";
 import { getPiperVoicesByLanguage, getRecommendedPiperVoice } from "@/lib/piper-voices";
 import { useSettings } from "@/lib/store";
 
@@ -17,7 +19,7 @@ export function SpeechSettings() {
   const setCatalog = useSettings((state) => state.setPiperVoiceCatalog);
   const voiceIds = useSettings((state) => state.piperVoiceIds);
   const setVoiceId = useSettings((state) => state.setPiperVoiceId);
-  const desktop = isDesktopApp();
+  const desktop = supportsPiperSpeech();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(false);
@@ -26,8 +28,8 @@ export function SpeechSettings() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!desktop || !window.electronAPI) return;
-    return window.electronAPI.onOfflineDownloadProgress((value) => {
+    if (!desktop) return;
+    return onOfflineDownloadProgress((value) => {
       if (value.language.startsWith("piper:")) setProgress(value);
     });
   }, [desktop]);
@@ -41,11 +43,11 @@ export function SpeechSettings() {
   }, [catalog, setVoiceId, voiceIds]);
 
   async function loadCatalog() {
-    if (!window.electronAPI || loading) return;
+    if (loading) return;
     setLoading(true);
     setError(null);
     try {
-      setCatalog(await window.electronAPI.getPiperVoices());
+      setCatalog(await getPiperVoices());
     } catch (loadError) {
       setError(
         loadError instanceof Error ? loadError.message : "Could not load the voice catalog.",
@@ -56,11 +58,11 @@ export function SpeechSettings() {
   }
 
   async function downloadVoice(voice: PiperVoice) {
-    if (!window.electronAPI || downloadingVoiceId || voice.installed) return;
+    if (downloadingVoiceId || voice.installed) return;
     setDownloadingVoiceId(voice.id);
     setError(null);
     try {
-      await window.electronAPI.downloadPiperVoice(voice.id);
+      await downloadPiperVoice(voice.id);
       setCatalog(
         catalog.map((item) => (item.id === voice.id ? { ...item, installed: true } : item)),
       );

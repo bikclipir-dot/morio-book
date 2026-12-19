@@ -1,3 +1,5 @@
+import { isAndroidApp, translateOnline } from "@/lib/native-offline";
+
 export type TranslationCategory = "paragraph" | "selection";
 
 export type TranslationBlock = {
@@ -13,17 +15,18 @@ export type TranslateInput = {
 };
 
 export type TranslateResult =
-  | { ok: true; blocks: TranslationBlock[]; detected?: string }
-  | { ok: false; error: string };
+  { ok: true; blocks: TranslationBlock[]; detected?: string } | { ok: false; error: string };
 
 async function requestTranslation(input: TranslateInput): Promise<TranslateResult> {
+  if (isAndroidApp()) return translateOnline(input);
+
   try {
     const response = await fetch("/api/translate", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(input),
     });
-    const payload = await response.json() as {
+    const payload = (await response.json()) as {
       ok?: boolean;
       error?: string;
       blocks?: unknown;
@@ -35,12 +38,13 @@ async function requestTranslation(input: TranslateInput): Promise<TranslateResul
         error: payload.error || "Translation is unavailable. Try again.",
       };
     }
-    const blocks = payload.blocks.filter((block): block is TranslationBlock =>
-      Boolean(block)
-      && typeof block === "object"
-      && typeof (block as TranslationBlock).id === "string"
-      && typeof (block as TranslationBlock).text === "string"
-      && typeof (block as TranslationBlock).category === "string",
+    const blocks = payload.blocks.filter(
+      (block): block is TranslationBlock =>
+        Boolean(block) &&
+        typeof block === "object" &&
+        typeof (block as TranslationBlock).id === "string" &&
+        typeof (block as TranslationBlock).text === "string" &&
+        typeof (block as TranslationBlock).category === "string",
     );
     if (blocks.length !== input.blocks.length) {
       return { ok: false, error: "Invalid translation response." };
@@ -55,7 +59,11 @@ export function translateBatchText(input: TranslateInput) {
   return requestTranslation(input);
 }
 
-export async function translateText(input: { text: string; sourceLang: string; targetLang: string }) {
+export async function translateText(input: {
+  text: string;
+  sourceLang: string;
+  targetLang: string;
+}) {
   const result = await requestTranslation({
     sourceLang: input.sourceLang,
     targetLang: input.targetLang,

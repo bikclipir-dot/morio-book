@@ -1,7 +1,13 @@
 import { useEffect, useState } from "react";
 import { Check, Download, LoaderCircle } from "lucide-react";
 import { useSettings } from "@/lib/store";
-import { isDesktopApp, type OfflineDownloadProgress, type OfflineLanguage } from "@/lib/desktop-translation";
+import { type OfflineDownloadProgress, type OfflineLanguage } from "@/lib/desktop-translation";
+import {
+  downloadOfflineLanguage,
+  getOfflineLanguages,
+  onOfflineDownloadProgress,
+  supportsOfflineTranslation,
+} from "@/lib/native-offline";
 import { LOCAL_OFFLINE_LANGUAGES, mergeOfflineLanguages } from "@/lib/desktop-language-catalog";
 
 function formatSize(bytes: number) {
@@ -20,29 +26,35 @@ export function OfflineTranslationSettings() {
   const [downloading, setDownloading] = useState(false);
   const [progress, setProgress] = useState<OfflineDownloadProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const desktop = isDesktopApp();
+  const desktop = supportsOfflineTranslation();
   const selectedLanguage = languages.find((language) => language.code === packLanguage);
-  const sourcePackReady = sourceLang === "en" || sourceLang === "auto" || languages.some((language) => language.code === sourceLang && language.installed);
-  const targetPackReady = targetLang === "en" || languages.some((language) => language.code === targetLang && language.installed);
+  const sourcePackReady =
+    sourceLang === "en" ||
+    sourceLang === "auto" ||
+    languages.some((language) => language.code === sourceLang && language.installed);
+  const targetPackReady =
+    targetLang === "en" ||
+    languages.some((language) => language.code === targetLang && language.installed);
   const packReady = packLanguage === "en" || selectedLanguage?.installed === true;
 
   useEffect(() => {
-    if (!desktop || !window.electronAPI) return;
-    return window.electronAPI.onOfflineDownloadProgress(setProgress);
+    if (!desktop) return;
+    return onOfflineDownloadProgress(setProgress);
   }, [desktop]);
 
   async function loadLanguages() {
-    if (!window.electronAPI || loadingLanguages) return;
+    if (loadingLanguages) return;
     setLoadingLanguages(true);
     setError(null);
     try {
-      const catalog = mergeOfflineLanguages(await window.electronAPI.getOfflineLanguages());
+      const catalog = mergeOfflineLanguages(await getOfflineLanguages());
       setLanguages(catalog);
       setLanguagesLoaded(true);
       if (!catalog.some((language) => language.code === packLanguage && language.supported)) {
-        const fallback = catalog.find((language) => language.code === targetLang && language.supported)
-          ?? catalog.find((language) => language.code === "fa" && language.supported)
-          ?? catalog.find((language) => language.supported);
+        const fallback =
+          catalog.find((language) => language.code === targetLang && language.supported) ??
+          catalog.find((language) => language.code === "fa" && language.supported) ??
+          catalog.find((language) => language.supported);
         if (fallback) setPackLanguage(fallback.code);
       }
     } catch (loadError) {
@@ -58,14 +70,16 @@ export function OfflineTranslationSettings() {
   }
 
   async function downloadSelectedLanguage() {
-    if (!window.electronAPI || !selectedLanguage || downloading) return;
+    if (!selectedLanguage || downloading) return;
     setDownloading(true);
     setError(null);
     try {
-      await window.electronAPI.downloadOfflineLanguage(selectedLanguage.code);
+      await downloadOfflineLanguage(selectedLanguage.code);
       await loadLanguages();
     } catch (downloadError) {
-      setError(downloadError instanceof Error ? downloadError.message : "Language download failed.");
+      setError(
+        downloadError instanceof Error ? downloadError.message : "Language download failed.",
+      );
     } finally {
       setDownloading(false);
       setProgress(null);
@@ -97,24 +111,35 @@ export function OfflineTranslationSettings() {
       </div>
       {desktop && engine === "offline" ? (
         <div className="space-y-2 rounded-xl bg-bg p-3 shadow-[var(--shadow-border)]">
-          <label htmlFor="offline-translation-language" className="block text-sm font-medium">Language pack</label>
+          <label htmlFor="offline-translation-language" className="block text-sm font-medium">
+            Language pack
+          </label>
           <div className="flex items-center gap-2">
             <select
               id="offline-translation-language"
               value={packLanguage}
-              onFocus={() => { if (!languagesLoaded) void loadLanguages(); }}
+              onFocus={() => {
+                if (!languagesLoaded) void loadLanguages();
+              }}
               onChange={(event) => setPackLanguage(event.target.value)}
               disabled={loadingLanguages || !languages.length}
               className="h-10 min-w-0 flex-1 rounded-lg border border-border bg-elevated px-3 text-sm text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
-              {languages.filter((language) => language.supported).map((language) => (
-                <option key={language.code} value={language.code}>
-                  {language.name}{language.installed || language.builtin ? " · Ready" : ` · ${formatSize(language.downloadSize)}`}
-                </option>
-              ))}
+              {languages
+                .filter((language) => language.supported)
+                .map((language) => (
+                  <option key={language.code} value={language.code}>
+                    {language.name}
+                    {language.installed || language.builtin
+                      ? " · Ready"
+                      : ` · ${formatSize(language.downloadSize)}`}
+                  </option>
+                ))}
             </select>
             {packReady ? (
-              <span className="inline-flex h-10 items-center gap-1.5 rounded-lg px-2 text-xs text-muted"><Check className="size-4" /> Ready</span>
+              <span className="inline-flex h-10 items-center gap-1.5 rounded-lg px-2 text-xs text-muted">
+                <Check className="size-4" /> Ready
+              </span>
             ) : (
               <button
                 type="button"
@@ -122,7 +147,11 @@ export function OfflineTranslationSettings() {
                 disabled={downloading || loadingLanguages || !selectedLanguage}
                 className="inline-flex h-10 shrink-0 items-center gap-2 rounded-lg bg-accent px-3 text-sm font-medium text-accent-foreground disabled:cursor-not-allowed disabled:opacity-60"
               >
-                {downloading ? <LoaderCircle className="size-4 animate-spin" /> : <Download className="size-4" />}
+                {downloading ? (
+                  <LoaderCircle className="size-4 animate-spin" />
+                ) : (
+                  <Download className="size-4" />
+                )}
                 {downloading ? "Downloading" : "Download"}
               </button>
             )}
@@ -131,15 +160,28 @@ export function OfflineTranslationSettings() {
           {downloading && progress ? (
             <div className="space-y-1" aria-live="polite">
               <div className="h-1.5 overflow-hidden rounded-full bg-elevated">
-                <div className="h-full rounded-full bg-accent transition-[width]" style={{ width: `${progress.total ? Math.min(100, progress.downloaded / progress.total * 100) : 0}%` }} />
+                <div
+                  className="h-full rounded-full bg-accent transition-[width]"
+                  style={{
+                    width: `${progress.total ? Math.min(100, (progress.downloaded / progress.total) * 100) : 0}%`,
+                  }}
+                />
               </div>
-              <p className="text-xs text-muted">{formatSize(progress.downloaded)} / {formatSize(progress.total)}</p>
+              <p className="text-xs text-muted">
+                {formatSize(progress.downloaded)} / {formatSize(progress.total)}
+              </p>
             </div>
           ) : null}
-          {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
+          {error ? (
+            <p role="alert" className="text-xs text-destructive">
+              {error}
+            </p>
+          ) : null}
           {languages.length > 0 && (!sourcePackReady || !targetPackReady) ? (
             <p className="text-xs text-subtle">
-              Required packs: {languages.find((language) => language.code === sourceLang)?.name ?? sourceLang} and {languages.find((language) => language.code === targetLang)?.name ?? targetLang}.
+              Required packs:{" "}
+              {languages.find((language) => language.code === sourceLang)?.name ?? sourceLang} and{" "}
+              {languages.find((language) => language.code === targetLang)?.name ?? targetLang}.
             </p>
           ) : null}
         </div>
