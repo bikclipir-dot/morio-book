@@ -811,17 +811,18 @@ function ReaderShell() {
           {Math.round(zoom * 100)}%
         </div>
       ) : null}
-
-      <nav className="mobile-dock fixed bottom-0 left-1/2 z-40 flex w-[calc(100%-1rem)] max-w-sm -translate-x-1/2 flex-col rounded-3xl border border-border bg-elevated/95 p-2 text-fg backdrop-blur-xl sm:hidden" dir="ltr" aria-label="Reader controls">
-        <div className="flex items-center justify-center gap-2 border-b border-border pb-1.5">
+      <div className="mobile-pagecontrol flex items-center justify-center gap-2 w-[calc(100%-1rem)] left-[0.5rem] fixed z-40 sm:hidden">
+        <div className="flex items-center justify-center rounded-full border border-white/20 p-0 bg-elevated/60 backdrop-blur-sm">
           <button type="button" className="mobile-dock-icon" aria-label="Previous page" disabled={!canPrev} onClick={() => { setPage(page - 1); dismissTransient(); }}><ChevronLeft className="size-5" /></button>
-          <label className="flex items-center gap-1 rounded-full bg-bg-subtle px-3 py-1.5 text-sm tabular-nums text-muted">
+          <label className="flex items-center gap-1 rounded-full bg-elevated/40 px-3 py-1.5 text-sm tabular-nums text-muted">
             <span className="sr-only">Go to page</span>
             <input type="number" inputMode="numeric" min={1} max={Math.max(numPages, 1)} value={pageInput} aria-label="Current page" className="w-9 bg-transparent text-center font-medium text-fg outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" onChange={(event) => { const nextValue = event.target.value; const previousValue = pageInput; setPageInput(nextValue); if (nextValue.length > previousValue.length) { const nextPage = Number(nextValue); if (Number.isFinite(nextPage)) setPage(Math.min(Math.max(1, nextPage), Math.max(numPages, 1))); } }} onBlur={(event) => { const nextPage = Number(event.currentTarget.value); const normalized = Number.isFinite(nextPage) ? Math.min(Math.max(1, nextPage), Math.max(numPages, 1)) : page; setPage(normalized); setPageInput(String(normalized)); }} />
             <span aria-hidden="true">/ {numPages}</span>
           </label>
           <button type="button" className="mobile-dock-icon" aria-label="Next page" disabled={!canNext} onClick={() => { setPage(page + 1); dismissTransient(); }}><ChevronRight className="size-5" /></button>
         </div>
+      </div>
+      <nav className="mobile-dock fixed bottom-0 left-1/2 z-40 flex w-[calc(100%-1rem)] max-w-sm -translate-x-1/2 flex-col rounded-3xl border border-border bg-elevated/80 p-2 text-fg backdrop-blur-sm sm:hidden" dir="ltr" aria-label="Reader controls">
         <div className="flex items-stretch pt-1">
           <button type="button" className="mobile-dock-tab" aria-busy={ocrRunning} disabled={ocrRunning || !pageImage || pageImagePage !== page} onClick={() => void runPageOcr()}>
             {ocrRunning ? <LoaderCircle className="size-5 animate-spin" /> : <ScanText className="size-5" />}
@@ -855,7 +856,7 @@ function ReaderShell() {
       ) : null}
 
       <div
-        className="flex min-h-0 flex-1 flex-col pb-[calc(7.25rem+env(safe-area-inset-bottom))] sm:pb-0 md:flex-row"
+        className="flex min-h-0 flex-1 flex-col sm:pb-0 md:flex-row"
       >
         {bookmarks.length ? (
           <aside className={cn("relative hidden min-h-0 shrink-0 flex-col border-b border-border bg-elevated/40 md:flex md:h-full md:border-b-0 md:border-e", bookmarksOpen ? "md:w-64" : "md:w-10")} aria-label="PDF bookmarks">
@@ -947,7 +948,7 @@ function ReaderShell() {
       {showBtn && pending ? (
         <div
           data-translation-ui=""
-          className="translation-actions fixed z-40 flex h-10 items-center gap-1 rounded-full border border-white/20 p-1 text-sm font-medium text-white shadow-[var(--shadow-float)]"
+          className=" bg-elevated/80 backdrop-blur-sm fixed z-40 flex h-10 items-center gap-1 rounded-full border border-white/20 p-1 text-sm font-medium text-white shadow-[var(--shadow-float)]"
           style={{ left: btnPos.x, top: btnPos.y }}
         >
           <button
@@ -1219,14 +1220,6 @@ function SettingsDialog({
 
             <section className="space-y-3">
               <div className="space-y-3">
-                <h3 className="text-xs font-medium text-muted">Automatic page actions</h3>
-                <div className="flex items-center justify-between gap-3 rounded-xl bg-bg px-3 py-3 shadow-[var(--shadow-border)]">
-                  <div>
-                    <p className="text-sm font-medium">Auto paragraph grouping</p>
-                    <p className="text-[11px] text-subtle">Recognize scanned pages when you open them.</p>
-                  </div>
-                  <Switch checked={autoOcr} onCheckedChange={setAutoOcr} aria-label="Auto paragraph grouping" />
-                </div>
                 <div className="flex items-center justify-between gap-3 rounded-xl bg-bg px-3 py-3 shadow-[var(--shadow-border)]">
                   <div>
                     <p className="text-sm font-medium">Auto-translate</p>
