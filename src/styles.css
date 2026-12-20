@@ -174,8 +174,8 @@
 .translation-action {
   color: var(--muted);
 }
-.mobile-pagecontrol {
-  bottom: calc(5rem + env(safe-area-inset-bottom));
+.mobile-pagecontrol{
+  bottom: max(5.5rem, calc(env(safe-area-inset-bottom) + 5rem));
 }
 .translation-action:hover {
   background: rgba(255, 255, 255, 0.16);
@@ -242,8 +242,8 @@
 }
 
 .mobile-dock {
-  bottom: 0;
-  padding-bottom: calc(0.5rem + env(safe-area-inset-bottom));
+  bottom: max(0.5rem, env(safe-area-inset-bottom));
+  padding-bottom: 0.5rem;
 }
 
 .zoom-indicator {

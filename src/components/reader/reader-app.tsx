@@ -44,7 +44,7 @@ import {
 import { translateBatchText, translateText } from "@/lib/translate";
 import { segmentPdfPage } from "@/lib/offline-ocr";
 import { recognizePageImage } from "@/lib/offline-ocr";
-import { setAndroidSystemBarTheme, supportsOfflineTranslation, translateOffline } from "@/lib/native-offline";
+import { supportsOfflineTranslation, translateOffline } from "@/lib/native-offline";
 import { cn } from "@/lib/utils";
 import { SpeechPlayer } from "./speech-player";
 import { OfflineTranslationSettings } from "./offline-translation-settings";
@@ -230,14 +230,7 @@ function ReaderShell() {
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
-      const isDark = theme === "dark" || (theme === "system" && media.matches);
-      document.documentElement.classList.toggle("dark", isDark);
-      if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android") {
-        void StatusBar.setOverlaysWebView({ overlay: true }).catch(() => undefined);
-        void StatusBar.setBackgroundColor({ color: isDark ? "#08253f" : "#1688e8" }).catch(() => undefined);
-        void StatusBar.setStyle({ style: Style.Light }).catch(() => undefined);
-        void setAndroidSystemBarTheme(isDark).catch(() => undefined);
-      }
+      document.documentElement.classList.toggle("dark", theme === "dark" || (theme === "system" && media.matches));
     };
     apply();
     media.addEventListener("change", apply);
@@ -248,6 +241,8 @@ function ReaderShell() {
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "android") return;
+    void StatusBar.setOverlaysWebView({ overlay: false }).catch(() => undefined);
+    void StatusBar.setStyle({ style: Style.Light }).catch(() => undefined);
     let disposed = false;
     let listener: { remove: () => Promise<void> } | undefined;
     void CapacitorApp.addListener("backButton", () => {
