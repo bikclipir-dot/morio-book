@@ -4,6 +4,7 @@ import type {
   OfflineLanguage,
   PiperVoice,
 } from "@/lib/desktop-translation";
+import { downloadPiperWebVoice, getPiperWebVoices } from "@/lib/piper-web";
 
 type TranslationInput = { text: string; sourceLang: string; targetLang: string };
 type SpeechInput = { text: string; language: string; voiceId?: string; speed: number };
@@ -49,11 +50,11 @@ export function supportsOfflineTranslation() {
 }
 
 export function supportsPiperSpeech() {
-  return isDesktopApp() || isAndroidApp();
+  return true;
 }
 
 export function isNativeSpeechApp() {
-  return supportsPiperSpeech();
+  return isDesktopApp() || isAndroidApp();
 }
 
 export function isDesktopApp() {
@@ -113,7 +114,7 @@ export async function getPiperVoices() {
     throw unavailable();
   }
   if (isAndroidApp()) return (await nativeOffline.getPiperVoices()).voices;
-  throw unavailable();
+  return getPiperWebVoices();
 }
 
 export async function downloadPiperVoice(voiceId: string) {
@@ -123,7 +124,7 @@ export async function downloadPiperVoice(voiceId: string) {
     throw unavailable();
   }
   if (isAndroidApp()) return nativeOffline.downloadPiperVoice({ voiceId });
-  throw unavailable();
+  return downloadPiperWebVoice(voiceId);
 }
 
 export async function synthesizeSpeech(input: SpeechInput) {

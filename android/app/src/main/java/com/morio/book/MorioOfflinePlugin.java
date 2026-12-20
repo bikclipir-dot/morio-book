@@ -67,7 +67,7 @@ public class MorioOfflinePlugin extends Plugin {
             window.setStatusBarColor(Color.parseColor(dark ? "#08253f" : "#1688e8"));
             window.setNavigationBarColor(Color.parseColor(dark ? "#12110f" : "#f3efe6"));
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                window.setNavigationBarContrastEnforced(false);
+                window.setNavigationBarContrastEnforced(true);
             }
             View decor = window.getDecorView();
             int flags = decor.getSystemUiVisibility();

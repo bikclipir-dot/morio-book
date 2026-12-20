@@ -6,6 +6,7 @@ import { type OfflineDownloadProgress, type PiperVoice } from "@/lib/desktop-tra
 import {
   downloadPiperVoice,
   getPiperVoices,
+  isNativeSpeechApp,
   onOfflineDownloadProgress,
   supportsPiperSpeech,
 } from "@/lib/native-offline";
@@ -19,7 +20,8 @@ export function SpeechSettings() {
   const setCatalog = useSettings((state) => state.setPiperVoiceCatalog);
   const voiceIds = useSettings((state) => state.piperVoiceIds);
   const setVoiceId = useSettings((state) => state.setPiperVoiceId);
-  const desktop = supportsPiperSpeech();
+  const nativeSpeech = isNativeSpeechApp();
+  const canReadAloud = supportsPiperSpeech();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(false);
@@ -28,11 +30,11 @@ export function SpeechSettings() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!desktop) return;
+    if (!nativeSpeech) return;
     return onOfflineDownloadProgress((value) => {
       if (value.language.startsWith("piper:")) setProgress(value);
     });
-  }, [desktop]);
+  }, [nativeSpeech]);
 
   useEffect(() => {
     for (const language of getPiperVoicesByLanguage(catalog)) {
@@ -111,14 +113,14 @@ export function SpeechSettings() {
           <span>Faster</span>
         </div>
       </div>
-      {desktop ? (
+      {canReadAloud ? (
         <div className="flex items-center justify-between gap-3 rounded-xl bg-bg px-3 py-3 shadow-[var(--shadow-border)]">
           <div className="min-w-0">
-            <p className="text-sm font-medium">Offline voices</p>
+            <p className="text-sm font-medium">Piper voices</p>
             <p className="text-xs text-muted">
               {catalog.length
-                ? `${catalog.length} voices cached for offline browsing`
-                : "Browse languages and download voices"}
+                ? `${catalog.length} voices available`
+                : "Browse languages and choose a voice"}
             </p>
           </div>
           <Button
@@ -127,7 +129,7 @@ export function SpeechSettings() {
             size="sm"
             onClick={() => {
               setOpen(true);
-              if (!catalog.length) void loadCatalog();
+              if (!nativeSpeech || !catalog.length) void loadCatalog();
             }}
           >
             Manage
@@ -143,7 +145,7 @@ export function SpeechSettings() {
               <div className="min-w-0">
                 <Dialog.Title className="text-sm font-semibold">Voice library</Dialog.Title>
                 <Dialog.Description className="mt-0.5 text-xs text-muted">
-                  Choose a voice for each language. Starred voices are recommended.
+                  Choose a voice for each language. Models load when needed.
                 </Dialog.Description>
               </div>
               <Dialog.Close asChild>

@@ -11,6 +11,7 @@ import { grokPwaPlugin } from "./scripts/grok-pwa-plugin.mjs";
 // @ts-expect-error JS plugin alongside the TS vite config
 import { appEnvPlugin } from "./scripts/app-env-plugin.mjs";
 import { isMigrationFile } from "./scripts/migration-plan.mjs";
+import { viteStaticCopy } from "vite-plugin-static-copy";
 
 /** The files `src/lib/db.ts` globs — same directory, same non-recursive scope. */
 function hasGlobbedMigrations(root: string): boolean {
@@ -197,6 +198,26 @@ export default defineConfig(({ command, isPreview }) => ({
     authPopupPlugin(),
     // Dev-only /__app-env, read by scripts/check-auth-invariant.mjs.
     appEnvPlugin(),
+    // Piper Web needs its WASM, phonemizer, and worker files as public assets.
+    viteStaticCopy({
+      targets: [
+        {
+          src: "node_modules/piper-tts-web/dist/onnx/**/*",
+          dest: "onnx",
+          rename: { stripBase: 4 },
+        },
+        {
+          src: "node_modules/piper-tts-web/dist/piper/**/*",
+          dest: "piper",
+          rename: { stripBase: 4 },
+        },
+        {
+          src: "node_modules/piper-tts-web/dist/worker/**/*",
+          dest: "worker",
+          rename: { stripBase: 4 },
+        },
+      ],
+    }),
     // PWA head + ?install=1 tutorial page; runs before Start/Nitro.
     grokPwaPlugin(),
     tailwindcss(),

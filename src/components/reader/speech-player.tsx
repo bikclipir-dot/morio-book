@@ -1,22 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { LoaderCircle, Pause, Play, RotateCcw, RotateCw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { isDesktopApp, synthesizeSpeech } from "@/lib/native-offline";
+import { isNativeSpeechApp, synthesizeSpeech } from "@/lib/native-offline";
+import { synthesizePiperWebSpeech } from "@/lib/piper-web";
 import { getRecommendedPiperVoice } from "@/lib/piper-voices";
 import { useSettings } from "@/lib/store";
 
 type Props = { text: string; label: string; lang: string; onClose: () => void };
-function speechLocale(language: string) {
-  const locales: Record<string, string> = {
-    fa: "fa-IR",
-    en: "en-US",
-    ar: "ar-SA",
-    zh: "zh-CN",
-    pt: "pt-BR",
-  };
-  return locales[language] ?? language;
-}
-
 function formatTime(seconds: number) {
   const safeSeconds = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
   return `${Math.floor(safeSeconds / 60)}:${String(safeSeconds % 60).padStart(2, "0")}`;
@@ -36,11 +26,10 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
   const speechRate = useSettings((state) => state.speechRate);
   const piperVoiceIds = useSettings((state) => state.piperVoiceIds);
   const piperVoiceCatalog = useSettings((state) => state.piperVoiceCatalog);
-  const desktop = isDesktopApp();
+  const nativeSpeech = isNativeSpeechApp();
   const piperLanguage = (lang === "auto" ? "en" : lang).slice(0, 2).toLowerCase();
   const piperVoiceId =
     piperVoiceIds[piperLanguage] ?? getRecommendedPiperVoice(piperVoiceCatalog, piperLanguage)?.id;
-  const usesAudioElement = desktop;
   const audioRef = useRef<HTMLAudioElement>(null);
 
   useEffect(() => {
@@ -53,86 +42,55 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
     setDuration(0);
     setStatus("Preparing voice…");
 
-    if (desktop) {
-      void synthesizeSpeech({
-        text,
-        language: piperLanguage,
-        voiceId: piperVoiceId,
-        speed: speechRate,
-      })
-        .then((result) => {
-          if (!active) return;
+    const audioPromise = nativeSpeech
+      ? synthesizeSpeech({
+          text,
+          language: piperLanguage,
+          voiceId: piperVoiceId,
+          speed: speechRate,
+        }).then((result) => {
           const bytes = Uint8Array.from(atob(result.audioBase64), (character) =>
             character.charCodeAt(0),
           );
-          createdUrl = URL.createObjectURL(new Blob([bytes], { type: result.mimeType }));
-          setAudioUrl(createdUrl);
+          return new Blob([bytes], { type: result.mimeType });
         })
-        .catch((synthesisError: unknown) => {
-          if (active)
-            setError(
-              synthesisError instanceof Error
-                ? synthesisError.message
-                : "Speech generation failed.",
-            );
-        });
-      return () => {
-        active = false;
-        if (createdUrl) URL.revokeObjectURL(createdUrl);
-      };
-    }
+      : synthesizePiperWebSpeech(text, piperLanguage, piperVoiceId);
 
-    if (!("speechSynthesis" in window) || typeof SpeechSynthesisUtterance === "undefined") {
-      setError("Speech is not supported on this device.");
-      return () => {
-        active = false;
-      };
-    }
-    const speech = window.speechSynthesis;
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = speechLocale(lang === "auto" ? "en" : lang);
-    utterance.rate = speechRate;
-    utterance.onstart = () => active && setPlaying(true);
-    utterance.onend = () => {
-      if (!active) return;
-      setPlaying(false);
-      onClose();
-    };
-    utterance.onerror = (event) => {
-      if (active && event.error !== "canceled" && event.error !== "interrupted")
-        setError("No voice is available for this language on this device.");
-    };
-    speech.cancel();
-    speech.speak(utterance);
+    void audioPromise
+      .then((audio) => {
+        if (!active) return;
+        createdUrl = URL.createObjectURL(audio);
+        setAudioUrl(createdUrl);
+      })
+      .catch((synthesisError: unknown) => {
+        if (active)
+          setError(
+            synthesisError instanceof Error
+              ? synthesisError.message
+              : "Speech generation failed.",
+          );
+      });
+
     return () => {
       active = false;
-      speech.cancel();
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
     };
-  }, [desktop, lang, onClose, piperLanguage, piperVoiceId, speechRate, text]);
+  }, [nativeSpeech, piperLanguage, piperVoiceId, speechRate, text]);
+
+  useEffect(() => {
+    if (audioRef.current) audioRef.current.playbackRate = speechRate;
+  }, [audioUrl, speechRate]);
 
   useEffect(() => {
     if (!audioUrl) return;
-    void audioRef.current
-      ?.play()
-      .then(() => setPlaying(true))
-      .catch(() => setPlaying(false));
+    void audioRef.current?.play().then(() => setPlaying(true)).catch(() => setPlaying(false));
   }, [audioUrl]);
 
   const toggle = () => {
-    if (usesAudioElement) {
-      const audio = audioRef.current;
-      if (!audio) return;
-      if (audio.paused) void audio.play().catch(() => setError("Playback failed."));
-      else audio.pause();
-      return;
-    }
-    if (window.speechSynthesis.paused) {
-      window.speechSynthesis.resume();
-      setPlaying(true);
-    } else {
-      window.speechSynthesis.pause();
-      setPlaying(false);
-    }
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (audio.paused) void audio.play().catch(() => setError("Playback failed."));
+    else audio.pause();
   };
 
   const seekBy = (delta: number) => {
@@ -162,7 +120,7 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
     );
   }
 
-  if (usesAudioElement && !audioUrl) {
+  if (!audioUrl) {
     return (
       <div data-translation-ui="" className={barClass} role="status" aria-live="polite">
         <LoaderCircle className="ms-2 size-4 shrink-0 animate-spin" aria-hidden />
@@ -182,21 +140,19 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
 
   return (
     <>
-      {usesAudioElement ? (
-        <audio
-          ref={audioRef}
-          src={audioUrl ?? undefined}
-          onLoadedMetadata={(event) =>
-            setDuration(
-              Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0,
-            )
-          }
-          onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
-          onEnded={onClose}
-          onPause={() => setPlaying(false)}
-          onPlay={() => setPlaying(true)}
-        />
-      ) : null}
+      <audio
+        ref={audioRef}
+        src={audioUrl}
+        onLoadedMetadata={(event) =>
+          setDuration(
+            Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0,
+          )
+        }
+        onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
+        onEnded={onClose}
+        onPause={() => setPlaying(false)}
+        onPlay={() => setPlaying(true)}
+      />
       <div
         data-translation-ui=""
         className={barClass}
@@ -213,8 +169,7 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
         >
           {playing ? <Pause className="size-4" /> : <Play className="size-4" />}
         </Button>
-        {usesAudioElement ? (
-          <>
+        <>
             <Button
               variant="ghost"
               size="icon"
@@ -255,10 +210,7 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
             >
               <RotateCw className="size-4" />
             </Button>
-          </>
-        ) : (
-          <span className="min-w-0 flex-1 truncate px-2 text-sm text-white/80">{label}</span>
-        )}
+        </>
         {closeButton}
       </div>
     </>

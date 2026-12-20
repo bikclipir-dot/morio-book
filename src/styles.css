@@ -115,6 +115,9 @@
   position: relative;
   isolation: isolate;
   overflow: hidden;
+  box-sizing: border-box;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 .glass-backdrop {
@@ -242,8 +245,8 @@
 }
 
 .mobile-dock {
-  bottom: 0;
-  padding-bottom: calc(0.5rem + env(safe-area-inset-bottom));
+  bottom: env(safe-area-inset-bottom, 0px);
+  padding-bottom: 0.5rem;
 }
 
 .zoom-indicator {
@@ -317,6 +320,11 @@
   -webkit-backdrop-filter: blur(28px) saturate(100%);
 }
 
+.reader-settings-drawer {
+  top: env(safe-area-inset-top, 0px);
+  height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+}
+
 @media (max-width: 639px) {
   .glass-root {
     background: var(--bg);
@@ -329,7 +337,7 @@
 
 
   .reader-header {
-    padding-top: max(0.375rem, env(safe-area-inset-top));
+    padding-top: 0.375rem;
   }
 
   .reader-header img {

@@ -1175,7 +1175,7 @@ function SettingsDialog({
         <Dialog.Overlay className="reader-dialog-overlay fixed inset-0 z-50 bg-bg/70 backdrop-blur-md" />
         <Dialog.Content
           data-settings-root=""
-          className="reader-settings-panel fixed start-0 top-0 z-50 flex h-dvh w-full max-w-md flex-col overflow-hidden border-e border-border bg-bg shadow-[var(--shadow-float)] outline-none"
+          className="reader-settings-panel reader-settings-drawer fixed start-0 top-0 z-50 flex h-dvh w-full max-w-md flex-col overflow-hidden border-e border-border bg-bg shadow-[var(--shadow-float)] outline-none"
         >
           <div className="flex items-center justify-between border-b border-border px-4 py-3">
             <Dialog.Title className="text-sm font-medium">Settings</Dialog.Title>
