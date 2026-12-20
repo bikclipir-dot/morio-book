@@ -178,7 +178,7 @@
   color: var(--muted);
 }
 .mobile-pagecontrol {
-  bottom: calc(5rem + env(safe-area-inset-bottom));
+  bottom: max(5.5rem, calc(env(safe-area-inset-bottom) + 5rem));
 }
 .translation-action:hover {
   background: rgba(255, 255, 255, 0.16);
