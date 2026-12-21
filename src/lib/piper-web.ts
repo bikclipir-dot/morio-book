@@ -10,14 +10,7 @@ import {
   savePiperAsset,
 } from "@/lib/piper-model-store";
 
-type PiperVoiceInfo = {
-  name: string;
-  quality: string;
-  language: {
-    code: string;
-    family: string;
-    name_english: string;
-  };
+type PiperVoiceInfo = import("piper-tts-web").PiperWebVoiceInfo & {
   files: Record<string, { size_bytes: number }>;
 };
 type PiperWebRuntime = {
@@ -67,11 +60,38 @@ function createPiperAssetProvider(): PiperAssetProvider {
 
 async function getRuntime(): Promise<PiperWebRuntime> {
   runtimePromise ??= import("piper-tts-web").then(
-    ({ HuggingFaceVoiceProvider, PiperWebEngine }) => {
+    ({ HuggingFaceVoiceProvider, PiperWebEngine, PhonemizeWebRuntime }) => {
       const provider = new HuggingFaceVoiceProvider({ provider: createPiperAssetProvider() });
+
+      class CompatiblePhonemizeRuntime extends PhonemizeWebRuntime {
+        async phonemize(
+          text: string,
+          voiceAssets: [import("piper-tts-web").PiperWebVoiceInfo, unknown],
+        ) {
+          const result = await super.phonemize(text, voiceAssets);
+          // Some older voice maps omit IDs emitted by the bundled phonemizer.
+          const supportedIds = new Set(Object.values(voiceAssets[0].phoneme_id_map).flat());
+          const phoneme_ids: number[] = [];
+          const phonemes: Array<string | undefined> = [];
+
+          for (let index = 0; index < result.phoneme_ids.length; index++) {
+            const id = result.phoneme_ids[index];
+            if (!supportedIds.has(id) || (id === 0 && phoneme_ids.at(-1) === 0)) continue;
+            phoneme_ids.push(id);
+            phonemes.push(result.phonemes[index]);
+          }
+
+          return { ...result, phoneme_ids, phonemes };
+        }
+      }
+
       return {
         provider,
-        createEngine: () => new PiperWebEngine({ voiceProvider: provider }),
+        createEngine: () =>
+          new PiperWebEngine({
+            voiceProvider: provider,
+            phonemizeRuntime: new CompatiblePhonemizeRuntime(),
+          }),
       };
     },
   );
