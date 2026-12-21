@@ -298,12 +298,7 @@ export function titleFromDocument(html) {
   return match ? unescapeHtml(match[1]).trim() : "";
 }
 
-export function resolveOgTitle(
-  site = {},
-  appName = DEFAULT_APP_NAME,
-  host = "",
-  documentTitle = "",
-) {
+export function resolveOgTitle() {
   // Keep published share cards branded consistently; the deployment hostname
   // must never replace the product name with an old project slug.
   return DEFAULT_APP_NAME;
@@ -433,7 +428,7 @@ export function injectGrokPwaHead(html, ctx = {}) {
   const missing = grokPwaHeadTags(appName)
     .filter(([key]) => {
       if (key === "manifest") return !next.includes('href="/__grok/manifest.webmanifest"');
-      if (key === "apple-touch-icon") return !next.includes('href="/__grok/icon-180.png"');
+      if (key === "apple-touch-icon") return !next.includes('href="/morio-book-icon.png"');
       return !next.includes(`name="${key}"`);
     })
     .map(([, tag]) => tag);

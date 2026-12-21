@@ -34,7 +34,3 @@ declare global {
     };
   }
 }
-
-export function isDesktopApp() {
-  return typeof window !== "undefined" && window.morioDesktop?.isDesktop === true;
-}

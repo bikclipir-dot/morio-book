@@ -4,7 +4,6 @@ import { Capacitor } from "@capacitor/core";
 import { StatusBar, Style } from "@capacitor/status-bar";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
-  BookOpen,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -26,10 +25,6 @@ import {
   Bookmark,
   ScanText,
   Volume2,
-  Play,
-  Pause,
-  SkipBack,
-  SkipForward,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -42,7 +37,6 @@ import {
   useSettings,
 } from "@/lib/store";
 import { translateBatchText, translateText } from "@/lib/translate";
-import { segmentPdfPage } from "@/lib/offline-ocr";
 import { recognizePageImage } from "@/lib/offline-ocr";
 import { setAndroidSystemBarTheme, supportsOfflineTranslation, translateOffline } from "@/lib/native-offline";
 import { cn } from "@/lib/utils";
@@ -55,42 +49,6 @@ import {
   type SelectionPayload,
   type TextBlock,
 } from "./pdf-viewer";
-
-function groupTextBlocksByLayout(blocks: TextBlock[], regions: Array<{ left: number; top: number; width: number; height: number }>, pageNumber: number) {
-  const groups = new Map<number, TextBlock[]>();
-  const unassigned: TextBlock[] = [];
-
-  for (const block of blocks) {
-    const centerX = block.rect.left + block.rect.width / 2;
-    const centerY = block.rect.top + block.rect.height / 2;
-    const regionIndex = regions.findIndex((region) =>
-      centerX >= region.left && centerX <= region.left + region.width &&
-      centerY >= region.top && centerY <= region.top + region.height,
-    );
-    if (regionIndex < 0) unassigned.push(block);
-    else groups.set(regionIndex, [...(groups.get(regionIndex) ?? []), block]);
-  }
-
-  const merged = [...groups.entries()].map(([regionIndex, group]) => {
-    const left = Math.min(...group.map((block) => block.rect.left));
-    const top = Math.min(...group.map((block) => block.rect.top));
-    const right = Math.max(...group.map((block) => block.rect.left + block.rect.width));
-    const bottom = Math.max(...group.map((block) => block.rect.top + block.rect.height));
-    const isRtl = group.some((block) => /[\u0590-\u08ff]/u.test(block.text));
-    const ordered = [...group].sort((a, b) => {
-      const verticalDifference = a.rect.top - b.rect.top;
-      return Math.abs(verticalDifference) > 4 ? verticalDifference : isRtl ? b.rect.left - a.rect.left : a.rect.left - b.rect.left;
-    });
-    return {
-      ...ordered[0],
-      text: ordered.map((block) => block.text).join(" ").replace(/\s+/g, " ").trim(),
-      rect: { left, top, width: right - left, height: bottom - top },
-      parts: ordered.flatMap((block) => block.parts?.length ? block.parts : [{ text: block.text, rect: block.rect, fontSize: block.fontSize }]),
-      paragraphSignature: `layout-${pageNumber}-${regionIndex}`,
-    };
-  });
-  return [...merged, ...unassigned].sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
-}
 
 function BookmarkTree({ items, onSelect }: { items: PdfBookmark[]; onSelect: (page: number) => void }) {
   return (
@@ -124,7 +82,6 @@ function ReaderShell() {
   const mode = useSettings((s) => s.mode);
   const setMode = useSettings((s) => s.setMode);
   const autoTranslate = useSettings((s) => s.autoTranslate);
-  const autoOcr = useSettings((s) => s.autoOcr);
   const page = useSettings((s) => s.page);
   const zoom = useSettings((s) => s.zoom);
   const pdfSource = useSettings((s) => s.pdfSource);
@@ -132,7 +89,6 @@ function ReaderShell() {
   const history = useSettings((s) => s.history);
   const translationEngine = useSettings((s) => s.translationEngine);
   const setTheme = useSettings((s) => s.setTheme);
-  const setAutoOcr = useSettings((s) => s.setAutoOcr);
   const setPage = useSettings((s) => s.setPage);
   const setZoom = useSettings((s) => s.setZoom);
   const setPdfSource = useSettings((s) => s.setPdfSource);
@@ -178,13 +134,12 @@ function ReaderShell() {
     translation: string;
   } | null>(null);
   const [pageText, setPageText] = useState("");
-  const [pageTextItems, setPageTextItems] = useState<string[]>([]);
   const [translatedPageText, setTranslatedPageText] = useState<string | null>(null);
   const [pageBlocks, setPageBlocks] = useState<TextBlock[]>([]);
   const [pageBlocksPage, setPageBlocksPage] = useState(0);
   const [pageImage, setPageImage] = useState<Blob | null>(null);
   const [pageImagePage, setPageImagePage] = useState(0);
-  const ocrCacheRef = useRef(new Map<string, { text: string; items: string[]; blocks: TextBlock[] }>());
+  const ocrCacheRef = useRef(new Map<string, { text: string; blocks: TextBlock[] }>());
   const ocrDocumentKey = `${pdfSource}:${uploadName}`;
   const [pageImageSize, setPageImageSize] = useState({ width: 0, height: 0 });
   const [ocrRunning, setOcrRunning] = useState(false);
@@ -199,7 +154,6 @@ function ReaderShell() {
   const fileRef = useRef<HTMLInputElement>(null);
   const translatingFor = useRef<string | null>(null);
   const activePageRef = useRef(page);
-  const autoOcrPageRef = useRef<number | null>(null);
   const autoTranslatePageRef = useRef("");
   activePageRef.current = page;
   const [speechText, setSpeechText] = useState<{ text: string; label: string; lang: string } | null>(null);
@@ -420,7 +374,6 @@ function ReaderShell() {
     if (!file) return;
     ocrCacheRef.current.clear();
     setTranslatedPageText(null);
-    setPageTextItems([]);
     await saveUploadedPdf(file);
     const buffer = await file.arrayBuffer();
     setPdfSource("upload", file.name);
@@ -520,7 +473,6 @@ function ReaderShell() {
   const runPageOcr = useCallback(async () => {
     const requestedPage = page;
     if (!pageImage || pageImagePage !== requestedPage || !pageImageSize.width || !pageImageSize.height || ocrRunning) return;
-    autoOcrPageRef.current = requestedPage;
     setOcrRunning(true);
     setError(null);
     try {
@@ -541,10 +493,8 @@ function ReaderShell() {
           color: "currentColor",
         };
       });
-      const items = result.items.map((item) => item.text);
-      ocrCacheRef.current.set(`${ocrDocumentKey}:${requestedPage}`, { text: result.text, items, blocks });
+      ocrCacheRef.current.set(`${ocrDocumentKey}:${requestedPage}`, { text: result.text, blocks });
       setPageText(result.text);
-      setPageTextItems(items);
       setPageBlocks(blocks);
       setPageBlocksPage(requestedPage);
       setTranslatedBlocks(null);
@@ -560,16 +510,8 @@ function ReaderShell() {
   }, [ocrDocumentKey, ocrRunning, page, pageImage, pageImagePage, pageImageSize.height, pageImageSize.width]);
 
   useEffect(() => {
-    autoOcrPageRef.current = null;
     autoTranslatePageRef.current = "";
   }, [page]);
-
-  useEffect(() => {
-    if (!autoOcr || pageImagePage !== page || pageBlocksPage !== page || pageBlocks.length > 0 || ocrRunning) return;
-    if (autoOcrPageRef.current === page) return;
-    autoOcrPageRef.current = page;
-    void runPageOcr();
-  }, [autoOcr, page, pageBlocks.length, pageBlocksPage, pageImagePage, ocrRunning, runPageOcr]);
 
   useEffect(() => {
     if (!autoTranslate || pageBlocksPage !== page || !pageBlocks.length || pageTranslating) return;
@@ -902,12 +844,10 @@ function ReaderShell() {
             setPageImageSize({ width, height });
             setPageImagePage(pageNumber);
           }}
-          onTextItems={setPageTextItems}
           onTextBlocks={(blocks, pageNumber) => {
             const cachedOcr = ocrCacheRef.current.get(`${ocrDocumentKey}:${pageNumber}`);
             if (cachedOcr) {
               setPageText(cachedOcr.text);
-              setPageTextItems(cachedOcr.items);
               setPageBlocks(cachedOcr.blocks);
               setPageBlocksPage(pageNumber);
               return;
@@ -1157,17 +1097,14 @@ function SettingsDialog({
   const targetLang = useSettings((s) => s.targetLang);
   const mode = useSettings((s) => s.mode);
   const autoTranslate = useSettings((s) => s.autoTranslate);
-  const autoOcr = useSettings((s) => s.autoOcr);
   const theme = useSettings((s) => s.theme);
   const pdfDarkMode = useSettings((s) => s.pdfDarkMode);
   const setSourceLang = useSettings((s) => s.setSourceLang);
   const setTargetLang = useSettings((s) => s.setTargetLang);
   const setMode = useSettings((s) => s.setMode);
   const setAutoTranslate = useSettings((s) => s.setAutoTranslate);
-  const setAutoOcr = useSettings((s) => s.setAutoOcr);
   const setTheme = useSettings((s) => s.setTheme);
   const setPdfDarkMode = useSettings((s) => s.setPdfDarkMode);
-  const pdfSource = useSettings((s) => s.pdfSource);
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>

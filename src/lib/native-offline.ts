@@ -57,7 +57,7 @@ export function isNativeSpeechApp() {
   return isDesktopApp() || isAndroidApp();
 }
 
-export function isDesktopApp() {
+function isDesktopApp() {
   return typeof window !== "undefined" && window.morioDesktop?.isDesktop === true;
 }
 
@@ -113,9 +113,12 @@ export async function getPiperVoices() {
   return getPiperWebVoices();
 }
 
-export async function downloadPiperVoice(voiceId: string) {
+export async function downloadPiperVoice(
+  voiceId: string,
+  onProgress?: (progress: OfflineDownloadProgress) => void,
+) {
   if (isAndroidApp()) return nativeOffline.downloadPiperVoice({ voiceId });
-  return downloadPiperWebVoice(voiceId);
+  return downloadPiperWebVoice(voiceId, onProgress);
 }
 
 export async function synthesizeSpeech(input: SpeechInput) {

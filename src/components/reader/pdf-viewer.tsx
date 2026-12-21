@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type MouseEvent, type PointerEvent, type WheelEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type PointerEvent, type WheelEvent } from "react";
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
 import { cn } from "@/lib/utils";
 
-export type OverlayRect = {
+type OverlayRect = {
   left: number;
   top: number;
   width: number;
@@ -35,7 +35,6 @@ export type TextBlock = {
   color: string;
 };
 
-const MONO_OCR_FONT = '"Kawkab Mono", "roboto", "Noto Sans Mono", monospace';
 const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 function countGraphemes(text: string) {
@@ -89,7 +88,6 @@ type PdfViewerProps = {
   onSelection: (payload: SelectionPayload | null) => void;
   onPageText?: (text: string) => void;
   onPageImage?: (image: Blob, pageWidth: number, pageHeight: number, pageNumber: number) => void;
-  onTextItems?: (items: string[]) => void;
   onTextBlocks?: (blocks: TextBlock[], pageNumber: number) => void;
   translatedBlocks?: Array<TextBlock & { translation: string }> | null;
   ocrBlocks?: TextBlock[];
@@ -108,7 +106,6 @@ export function PdfViewer({
   onSelection,
   onPageText,
   onPageImage,
-  onTextItems,
   onTextBlocks,
   translatedBlocks,
   ocrBlocks = [],
@@ -126,14 +123,12 @@ export function PdfViewer({
   const onSelectionRef = useRef(onSelection);
   const onBookmarksRef = useRef(onBookmarks);
   const onPageTextRef = useRef(onPageText);
-  const onTextItemsRef = useRef(onTextItems);
   const onPageImageRef = useRef(onPageImage);
   onPageImageRef.current = onPageImage;
   onNumPagesRef.current = onNumPages;
   onSelectionRef.current = onSelection;
   onBookmarksRef.current = onBookmarks;
   onPageTextRef.current = onPageText;
-  onTextItemsRef.current = onTextItems;
   const onTextBlocksRef = useRef(onTextBlocks);
   onTextBlocksRef.current = onTextBlocks;
 
@@ -300,11 +295,6 @@ export function PdfViewer({
         .replace(/\s+/g, " ")
         .trim();
       onPageTextRef.current?.(pageText);
-      onTextItemsRef.current?.(
-        textContent.items
-          .map((item) => ("str" in item && typeof item.str === "string" ? item.str : ""))
-          .filter(Boolean),
-      );
       const ocrScale = Math.min(1.25, 1400 / Math.max(viewport.width, viewport.height));
       const ocrViewport = pdfPage.getViewport({ scale: ocrScale });
       const ocrCanvas = document.createElement("canvas");
@@ -580,63 +570,63 @@ export function PdfViewer({
   const selectionPointRef = useRef({ x: 0, y: 0 });
   const selectionFrameRef = useRef<number | null>(null);
 
-  function scheduleSelectionCommit() {
+  const commitSelection = useCallback(
+    (x: number, y: number) => {
+      const pageEl = pageRef.current;
+      if (!pageEl) return;
+      const selection = window.getSelection();
+      if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
+        onSelectionRef.current(null);
+        return;
+      }
+      const anchor = selection.anchorNode;
+      if (
+        !anchor ||
+        (!textLayerRef.current?.contains(anchor) && !ocrLayerRef.current?.contains(anchor))
+      ) {
+        onSelectionRef.current(null);
+        return;
+      }
+
+      const selectedText = selection.toString().replace(/\s+/g, " ").trim();
+      const anchorElement = anchor instanceof Element ? anchor : anchor.parentElement;
+      const translatedBlock = anchorElement?.closest<HTMLElement>(".translated-inline");
+      const translatedText = translatedBlock?.getAttribute("aria-label")?.trim();
+      const selectionMatchesTranslation = Boolean(
+        translatedBlock &&
+          selectedText.replace(/\s/gu, "") ===
+            (translatedBlock.textContent ?? "").replace(/\s/gu, ""),
+      );
+      const text = selectionMatchesTranslation && translatedText ? translatedText : selectedText;
+      if (!text) {
+        onSelectionRef.current(null);
+        return;
+      }
+
+      const range = selection.getRangeAt(0);
+      const pageBox = pageEl.getBoundingClientRect();
+      const coordinateScale = pageBox.width / Math.max(pageSize.width, 1);
+      const rects: OverlayRect[] = [...range.getClientRects()]
+        .filter((rect) => rect.width > 1 && rect.height > 1)
+        .map((rect) => ({
+          left: (rect.left - pageBox.left) / coordinateScale,
+          top: (rect.top - pageBox.top) / coordinateScale,
+          width: rect.width / coordinateScale,
+          height: rect.height / coordinateScale,
+        }));
+      onSelectionRef.current({ text, mouseX: x, mouseY: y, rects });
+    },
+    [pageSize],
+  );
+
+  const scheduleSelectionCommit = useCallback(() => {
     if (selectionFrameRef.current !== null) cancelAnimationFrame(selectionFrameRef.current);
     selectionFrameRef.current = requestAnimationFrame(() => {
       selectionFrameRef.current = null;
       const point = selectionPointRef.current;
       commitSelection(point.x, point.y);
     });
-  }
-
-  function commitSelection(x: number, y: number) {
-    const pageEl = pageRef.current;
-    if (!pageEl) return;
-    const sel = window.getSelection();
-    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
-      onSelectionRef.current(null);
-      return;
-    }
-    const anchor = sel.anchorNode;
-    if (
-      !anchor ||
-      (!textLayerRef.current?.contains(anchor) && !ocrLayerRef.current?.contains(anchor))
-    ) {
-      onSelectionRef.current(null);
-      return;
-    }
-  const selectedText = sel.toString().replace(/\s+/g, " ").trim();
-  const anchorElement = anchor instanceof Element ? anchor : anchor.parentElement;
-  const translatedBlock = anchorElement?.closest<HTMLElement>(".translated-inline");
-  const translatedText = translatedBlock?.getAttribute("aria-label")?.trim();
-  const selectionMatchesTranslation = Boolean(
-    translatedBlock &&
-      selectedText.replace(/\s/gu, "") ===
-        (translatedBlock.textContent ?? "").replace(/\s/gu, ""),
-  );
-  const text = selectionMatchesTranslation && translatedText ? translatedText : selectedText;
-  if (!text) {
-      onSelectionRef.current(null);
-      return;
-    }
-    const range = sel.getRangeAt(0);
-    const pageBox = pageEl.getBoundingClientRect();
-    const coordinateScale = pageBox.width / Math.max(pageSize.width, 1);
-    const rects: OverlayRect[] = [...range.getClientRects()]
-      .filter((rect) => rect.width > 1 && rect.height > 1)
-      .map((rect) => ({
-        left: (rect.left - pageBox.left) / coordinateScale,
-        top: (rect.top - pageBox.top) / coordinateScale,
-        width: rect.width / coordinateScale,
-        height: rect.height / coordinateScale,
-      }));
-    onSelectionRef.current({
-      text,
-      mouseX: x,
-      mouseY: y,
-      rects,
-    });
-  }
+  }, [commitSelection]);
 
   function handleMouseUp(event: MouseEvent<HTMLDivElement>) {
     selectionPointRef.current = { x: event.clientX, y: event.clientY };
@@ -665,7 +655,7 @@ export function PdfViewer({
       document.removeEventListener("selectionchange", handleSelectionChange);
       if (selectionFrameRef.current !== null) cancelAnimationFrame(selectionFrameRef.current);
     };
-  }, []);
+  }, [scheduleSelectionCommit]);
 
   const pinchRef = useRef<{ distance: number; zoom: number } | null>(null);
   const pointersRef = useRef(new Map<number, { x: number; y: number }>());

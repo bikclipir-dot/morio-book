@@ -2,11 +2,11 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { PiperVoice } from "@/lib/desktop-translation";
 
-export type TranslateMode = "split" | "replace" | "float";
-export type ThemeMode = "system" | "light" | "dark";
-export type TranslationEngine = "online" | "offline";
+type TranslateMode = "split" | "replace" | "float";
+type ThemeMode = "system" | "light" | "dark";
+type TranslationEngine = "online" | "offline";
 
-export type HistoryItem = {
+type HistoryItem = {
   id: string;
   source: string;
   translation: string;
@@ -21,7 +21,6 @@ type SettingsState = {
   targetLang: string;
   mode: TranslateMode;
   autoTranslate: boolean;
-  autoOcr: boolean;
   pdfDarkMode: boolean;
   bookmarksOpen: boolean;
   page: number;
@@ -38,7 +37,6 @@ type SettingsState = {
   setTargetLang: (code: string) => void;
   setMode: (mode: TranslateMode) => void;
   setAutoTranslate: (value: boolean) => void;
-  setAutoOcr: (value: boolean) => void;
   setPdfDarkMode: (value: boolean) => void;
   setBookmarksOpen: (value: boolean) => void;
   setPage: (page: number) => void;
@@ -52,8 +50,6 @@ type SettingsState = {
   clearHistory: () => void;
 };
 
-export const DEFAULT_PDF_URL = "/book.pdf";
-
 export const useSettings = create<SettingsState>()(
   persist(
     (set) => ({
@@ -62,7 +58,6 @@ export const useSettings = create<SettingsState>()(
       targetLang: "fa",
       mode: "split",
       autoTranslate: false,
-      autoOcr: false,
       pdfDarkMode: false,
       bookmarksOpen: true,
       page: 1,
@@ -79,7 +74,6 @@ export const useSettings = create<SettingsState>()(
       setTargetLang: (targetLang) => set({ targetLang }),
       setMode: (mode) => set({ mode }),
       setAutoTranslate: (autoTranslate) => set({ autoTranslate }),
-      setAutoOcr: (autoOcr) => set({ autoOcr }),
       setPdfDarkMode: (pdfDarkMode) => set({ pdfDarkMode }),
       setBookmarksOpen: (bookmarksOpen) => set({ bookmarksOpen }),
       setPage: (page) => set({ page: Math.max(1, page) }),
@@ -110,11 +104,12 @@ export const useSettings = create<SettingsState>()(
     }),
     {
       name: "tarjomaan-settings",
-      version: 2,
+      version: 3,
       migrate: (persistedState) => {
         const migrated = { ...(persistedState as Record<string, unknown>) };
         delete migrated.persianSpeechEngine;
-        return { ...migrated, autoTranslate: false, autoOcr: false } as unknown as SettingsState;
+        delete migrated.autoOcr;
+        return { ...migrated, autoTranslate: false } as unknown as SettingsState;
       },
       merge: (persistedState, currentState) => {
         const state = persistedState as Partial<SettingsState>;
@@ -141,7 +136,6 @@ export const useSettings = create<SettingsState>()(
         targetLang: state.targetLang,
         mode: state.mode,
         autoTranslate: state.autoTranslate,
-        autoOcr: state.autoOcr,
         pdfDarkMode: state.pdfDarkMode,
         bookmarksOpen: state.bookmarksOpen,
         page: state.page,

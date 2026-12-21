@@ -216,5 +216,3 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
     </>
   );
 }
-
-export default SpeechPlayer;

@@ -9,8 +9,13 @@ declare module "piper-tts-web" {
     };
   };
 
+  export type VoiceAssetProvider = {
+    fetch(url: string): Promise<unknown>;
+    destroy(): void;
+  };
+
   export class HuggingFaceVoiceProvider {
-    constructor(options?: { baseUrl?: string; separator?: string });
+    constructor(options?: { provider?: VoiceAssetProvider; baseUrl?: string; separator?: string });
     list(): Promise<Record<string, PiperWebVoiceInfo>>;
     fetch(voiceId: string): Promise<unknown>;
   }

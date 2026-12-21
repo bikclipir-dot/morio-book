@@ -64,7 +64,7 @@ export function SpeechSettings() {
     setDownloadingVoiceId(voice.id);
     setError(null);
     try {
-      await downloadPiperVoice(voice.id);
+      await downloadPiperVoice(voice.id, setProgress);
       setCatalog(
         catalog.map((item) => (item.id === voice.id ? { ...item, installed: true } : item)),
       );
@@ -145,7 +145,7 @@ export function SpeechSettings() {
               <div className="min-w-0">
                 <Dialog.Title className="text-sm font-semibold">Voice library</Dialog.Title>
                 <Dialog.Description className="mt-0.5 text-xs text-muted">
-                  Choose a voice for each language. Models load when needed.
+                  Choose a voice for each language. Downloaded models stay on this device for offline use.
                 </Dialog.Description>
               </div>
               <Dialog.Close asChild>
@@ -174,8 +174,8 @@ export function SpeechSettings() {
               >
                 <span>
                   {catalog.length
-                    ? `${catalog.length} voices · catalog saved on this device`
-                    : "Voice catalog not downloaded yet"}
+                    ? `${catalog.length} voices · catalog available offline`
+                    : "Voice catalog could not be loaded"}
                 </span>
                 <Button
                   type="button"
@@ -279,7 +279,7 @@ export function SpeechSettings() {
                   <p className="px-4 py-8 text-center text-sm text-muted">
                     {catalog.length
                       ? "No languages match your search."
-                      : "Open the library while online to cache the voice catalog."}
+                      : "Open the library while online to download the voice catalog."}
                   </p>
                 ) : null}
               </div>
@@ -287,14 +287,22 @@ export function SpeechSettings() {
                 <div className="flex flex-col gap-1" aria-live="polite">
                   <div className="h-1.5 overflow-hidden rounded-full bg-elevated">
                     <div
-                      className="h-full bg-accent transition-[width]"
+                      role="progressbar"
+                      aria-label="Piper voice model download"
+                      aria-valuemin={0}
+                      aria-valuemax={progress.total || undefined}
+                      aria-valuenow={progress.total ? Math.min(progress.downloaded, progress.total) : undefined}
+                      aria-valuetext={`${Math.round(progress.downloaded / 1_000_000)} MB downloaded${progress.total ? ` of ${Math.round(progress.total / 1_000_000)} MB` : ""}`}
+                      className={`h-full bg-accent transition-[width] ${progress.total ? "" : "w-1/3 animate-pulse"}`}
                       style={{
-                        width: `${progress.total ? Math.min(100, (progress.downloaded / progress.total) * 100) : 0}%`,
+                        width: progress.total
+                          ? `${Math.min(100, (progress.downloaded / progress.total) * 100)}%`
+                          : undefined,
                       }}
                     />
                   </div>
                   <p className="text-xs text-muted">
-                    {Math.round(progress.downloaded / 1_000_000)} MB
+                    {Math.round(progress.downloaded / 1_000_000)} MB downloaded
                     {progress.total ? ` / ${Math.round(progress.total / 1_000_000)} MB` : ""}
                   </p>
                 </div>
