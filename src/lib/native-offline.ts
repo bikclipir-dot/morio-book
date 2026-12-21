@@ -109,29 +109,16 @@ export async function translateOffline(input: TranslationInput) {
 }
 
 export async function getPiperVoices() {
-  if (isDesktopApp()) {
-    if (window.electronAPI?.getPiperVoices) return window.electronAPI.getPiperVoices();
-    throw unavailable();
-  }
   if (isAndroidApp()) return (await nativeOffline.getPiperVoices()).voices;
   return getPiperWebVoices();
 }
 
 export async function downloadPiperVoice(voiceId: string) {
-  if (isDesktopApp()) {
-    if (window.electronAPI?.downloadPiperVoice)
-      return window.electronAPI.downloadPiperVoice(voiceId);
-    throw unavailable();
-  }
   if (isAndroidApp()) return nativeOffline.downloadPiperVoice({ voiceId });
   return downloadPiperWebVoice(voiceId);
 }
 
 export async function synthesizeSpeech(input: SpeechInput) {
-  if (isDesktopApp()) {
-    if (window.electronAPI?.synthesizeSpeech) return window.electronAPI.synthesizeSpeech(input);
-    throw unavailable();
-  }
   if (isAndroidApp()) return nativeOffline.synthesizeSpeech(input);
   throw unavailable();
 }

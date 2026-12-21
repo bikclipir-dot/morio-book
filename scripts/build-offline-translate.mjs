@@ -35,6 +35,5 @@ run([
   "--workpath", workDir,
   "--specpath", helperDir,
   "--collect-all", "onnxruntime",
-  "--collect-all", "piper_tts",
   path.join(helperDir, "helper.py"),
 ], bundledPython);

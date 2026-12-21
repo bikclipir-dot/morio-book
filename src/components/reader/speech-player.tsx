@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { LoaderCircle, Pause, Play, RotateCcw, RotateCw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { isNativeSpeechApp, synthesizeSpeech } from "@/lib/native-offline";
+import { isAndroidApp, synthesizeSpeech } from "@/lib/native-offline";
 import { synthesizePiperWebSpeech } from "@/lib/piper-web";
 import { getRecommendedPiperVoice } from "@/lib/piper-voices";
 import { useSettings } from "@/lib/store";
@@ -26,7 +26,7 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
   const speechRate = useSettings((state) => state.speechRate);
   const piperVoiceIds = useSettings((state) => state.piperVoiceIds);
   const piperVoiceCatalog = useSettings((state) => state.piperVoiceCatalog);
-  const nativeSpeech = isNativeSpeechApp();
+  const nativeSpeech = isAndroidApp();
   const piperLanguage = (lang === "auto" ? "en" : lang).slice(0, 2).toLowerCase();
   const piperVoiceId =
     piperVoiceIds[piperLanguage] ?? getRecommendedPiperVoice(piperVoiceCatalog, piperLanguage)?.id;
