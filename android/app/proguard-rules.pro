@@ -21,4 +21,3 @@
 #-renamesourcefileattribute SourceFile
 
 -keep class com.morio.book.MorioOfflinePlugin { *; }
--keep class com.k2fsa.sherpa.onnx.** { *; }

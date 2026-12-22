@@ -450,6 +450,12 @@
   user-select: text;
 }
 
+@media (max-width: 639px) {
+  .pdf-page {
+    --reader-overlay-font-scale: 0.72;
+  }
+}
+
 .ocr-text-block {
   z-index: 2;
   box-sizing: border-box;

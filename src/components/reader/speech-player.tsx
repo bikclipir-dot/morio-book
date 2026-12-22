@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { LoaderCircle, Pause, Play, RotateCcw, RotateCw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { isAndroidApp, synthesizeSpeech } from "@/lib/native-offline";
 import { synthesizePiperWebSpeech } from "@/lib/piper-web";
 import { getRecommendedPiperVoice } from "@/lib/piper-voices";
 import { useSettings } from "@/lib/store";
@@ -26,7 +25,6 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
   const speechRate = useSettings((state) => state.speechRate);
   const piperVoiceIds = useSettings((state) => state.piperVoiceIds);
   const piperVoiceCatalog = useSettings((state) => state.piperVoiceCatalog);
-  const nativeSpeech = isAndroidApp();
   const piperLanguage = (lang === "auto" ? "en" : lang).slice(0, 2).toLowerCase();
   const piperVoiceId =
     piperVoiceIds[piperLanguage] ?? getRecommendedPiperVoice(piperVoiceCatalog, piperLanguage)?.id;
@@ -42,19 +40,7 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
     setDuration(0);
     setStatus("Preparing voice…");
 
-    const audioPromise = nativeSpeech
-      ? synthesizeSpeech({
-          text,
-          language: piperLanguage,
-          voiceId: piperVoiceId,
-          speed: speechRate,
-        }).then((result) => {
-          const bytes = Uint8Array.from(atob(result.audioBase64), (character) =>
-            character.charCodeAt(0),
-          );
-          return new Blob([bytes], { type: result.mimeType });
-        })
-      : synthesizePiperWebSpeech(text, piperLanguage, piperVoiceId);
+    const audioPromise = synthesizePiperWebSpeech(text, piperLanguage, piperVoiceId);
 
     void audioPromise
       .then((audio) => {
@@ -75,7 +61,7 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
       active = false;
       if (createdUrl) URL.revokeObjectURL(createdUrl);
     };
-  }, [nativeSpeech, piperLanguage, piperVoiceId, speechRate, text]);
+  }, [piperLanguage, piperVoiceId, text]);
 
   useEffect(() => {
     if (audioRef.current) audioRef.current.playbackRate = speechRate;

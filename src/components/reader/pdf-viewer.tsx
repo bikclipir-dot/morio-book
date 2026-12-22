@@ -550,7 +550,7 @@ export function PdfViewer({
             top: `${(line.bounds.top - pageBounds.top) / scale}px`,
             width: `${lineWidth}px`,
             height: `${lineHeight}px`,
-            fontSize: `${fontSize}px`,
+            fontSize: `calc(${fontSize}px * var(--reader-overlay-font-scale, 1))`,
             lineHeight: `${lineHeight}px`,
             fontFamily: '"Vazirmatn", sans-serif',
             whiteSpace: "pre",
@@ -761,7 +761,7 @@ export function PdfViewer({
                     width,
                     height,
                     lineHeight: `${height}px`,
-                    fontSize,
+                    fontSize: `calc(${fontSize}px * var(--reader-overlay-font-scale, 1))`,
                     fontFamily: '"Vazirmatn", sans-serif',
                   }}
                 >
@@ -797,7 +797,7 @@ export function PdfViewer({
                         top: line.rect.top,
                         width: lineWidth,
                         height: lineHeight,
-                        fontSize: fittedFontSize,
+                        fontSize: `calc(${fittedFontSize}px * var(--reader-overlay-font-scale, 1))`,
                         lineHeight: lineHeight+"px",
                         whiteSpace: "pre",
                         cursor: "text",

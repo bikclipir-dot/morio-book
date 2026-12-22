@@ -1,14 +1,8 @@
-import { Capacitor, registerPlugin, type PluginListenerHandle } from "@capacitor/core";
-import type {
-  OfflineDownloadProgress,
-  OfflineLanguage,
-  PiperVoice,
-} from "@/lib/desktop-translation";
+import { Capacitor, registerPlugin } from "@capacitor/core";
+import type { OfflineDownloadProgress, OfflineLanguage } from "@/lib/desktop-translation";
 import { downloadPiperWebVoice, getPiperWebVoices } from "@/lib/piper-web";
 
 type TranslationInput = { text: string; sourceLang: string; targetLang: string };
-type SpeechInput = { text: string; language: string; voiceId?: string; speed: number };
-type SpeechOutput = { audioBase64: string; mimeType: string };
 type OnlineTranslationInput = {
   sourceLang: string;
   targetLang: string;
@@ -25,14 +19,7 @@ type MorioOfflinePlugin = {
     input: TranslationInput,
   ): Promise<{ text: string; source?: string; target?: string }>;
   translateOnline(input: OnlineTranslationInput): Promise<OnlineTranslationResult>;
-  getPiperVoices(): Promise<{ voices: PiperVoice[] }>;
-  downloadPiperVoice(input: { voiceId: string }): Promise<void>;
-  synthesizeSpeech(input: SpeechInput): Promise<SpeechOutput>;
   setSystemBarTheme(input: { dark: boolean }): Promise<void>;
-  addListener(
-    eventName: "offlineDownloadProgress",
-    listener: (progress: OfflineDownloadProgress) => void,
-  ): Promise<PluginListenerHandle>;
 };
 
 const nativeOffline = registerPlugin<MorioOfflinePlugin>("MorioOffline");
@@ -54,7 +41,7 @@ export function supportsPiperSpeech() {
 }
 
 export function isNativeSpeechApp() {
-  return isDesktopApp() || isAndroidApp();
+  return isDesktopApp();
 }
 
 function isDesktopApp() {
@@ -109,7 +96,6 @@ export async function translateOffline(input: TranslationInput) {
 }
 
 export async function getPiperVoices() {
-  if (isAndroidApp()) return (await nativeOffline.getPiperVoices()).voices;
   return getPiperWebVoices();
 }
 
@@ -117,28 +103,11 @@ export async function downloadPiperVoice(
   voiceId: string,
   onProgress?: (progress: OfflineDownloadProgress) => void,
 ) {
-  if (isAndroidApp()) return nativeOffline.downloadPiperVoice({ voiceId });
   return downloadPiperWebVoice(voiceId, onProgress);
-}
-
-export async function synthesizeSpeech(input: SpeechInput) {
-  if (isAndroidApp()) return nativeOffline.synthesizeSpeech(input);
-  throw unavailable();
 }
 
 export function onOfflineDownloadProgress(callback: (progress: OfflineDownloadProgress) => void) {
   if (isDesktopApp())
     return window.electronAPI?.onOfflineDownloadProgress?.(callback) ?? (() => undefined);
-  if (!isAndroidApp()) return () => undefined;
-
-  let disposed = false;
-  let handle: PluginListenerHandle | undefined;
-  void nativeOffline.addListener("offlineDownloadProgress", callback).then((listenerHandle) => {
-    if (disposed) void listenerHandle.remove();
-    else handle = listenerHandle;
-  });
-  return () => {
-    disposed = true;
-    void handle?.remove();
-  };
+  return () => undefined;
 }
