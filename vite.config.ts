@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Plugin } from "vite";
-import { defineConfig, loadEnv } from "vite";
+import { defineConfig } from "vite";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import viteReact from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -47,132 +47,6 @@ function pgliteBootstrapPlugin(): Plugin {
         console.error("[app-builder] DB bootstrap failed:", err);
         throw err;
       }
-    },
-  };
-}
-
-/**
- * Live-preview OAuth popup — handled HERE so the agent never has to create a
- * `/auth/popup` route (and cannot break it by scaffolding a React page that
- * paints the full app shell in the popup).
- *
- * `signIn` (client.ts) opens `/auth/popup?providerId=…` in a top-level window.
- * This middleware runs before TanStack Start, calls `handleAuthPopupRequest`,
- * and returns the 302 / completion HTML. Deployed apps do not use the popup
- * (full-page OAuth redirect), so `apply: "serve"` is enough.
- */
-function devTranslateApiPlugin(): Plugin {
-  return {
-    name: "app-builder:dev-translate-api",
-    apply: "serve",
-    configureServer(server) {
-      server.middlewares.use("/api/translate", async (req, res, next) => {
-        if ((req.method ?? "GET").toUpperCase() !== "POST") {
-          next();
-          return;
-        }
-        try {
-          const chunks: Buffer[] = [];
-          for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-          const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
-          const { translateRequest } = (await server.ssrLoadModule("/server/api/translate.post.ts")) as {
-            translateRequest: (body: unknown) => Promise<{ blocks: Array<{ id: string; category: "paragraph" | "selection"; text: string }>; detected?: string }>;
-          };
-          const result = await translateRequest(body);
-          res.statusCode = 200;
-          res.setHeader("content-type", "application/json; charset=utf-8");
-          res.end(JSON.stringify({ ok: true, ...result }));
-        } catch (error) {
-          res.statusCode = 502;
-          res.setHeader("content-type", "application/json; charset=utf-8");
-          res.end(JSON.stringify({ ok: false, error: error instanceof Error ? error.message : "ترجمه در دسترس نیست" }));
-        }
-      });
-    },
-  };
-}
-
-/**
- * Dev-only twin of Nitro's `server/api/tts.post.ts` route. Production and
- * preview serve the real Nitro route; `vite dev` only has Vite plugins, so the
- * speech route needs a middleware to stay available while developing.
- */
-function devTtsApiPlugin(): Plugin {
-  return {
-    name: "app-builder:dev-tts-api",
-    apply: "serve",
-    configureServer(server) {
-      server.middlewares.use("/api/tts", async (req, res, next) => {
-        if ((req.method ?? "GET").toUpperCase() !== "POST") {
-          next();
-          return;
-        }
-        try {
-          const chunks: Buffer[] = [];
-          let size = 0;
-          for await (const chunk of req) {
-            const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-            size += buffer.byteLength;
-            if (size > 200_000) {
-              res.statusCode = 413;
-              res.setHeader("content-type", "application/json; charset=utf-8");
-              res.end(JSON.stringify({ ok: false, error: "Speech request is too large." }));
-              return;
-            }
-            chunks.push(buffer);
-          }
-          const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as unknown;
-          const { synthesizeSpeech } = (await server.ssrLoadModule("/server/tts-service.ts")) as {
-            synthesizeSpeech: (body: unknown, options?: { clientKey?: string }) => Promise<
-              | {
-                  ok: true;
-                  audioUrl: string | null;
-                  audio: Uint8Array | null;
-                  contentType: string;
-                  engine: string;
-                  model?: string;
-                  cached: boolean;
-                  tokenStatus: Array<{ index: number; status: string }>;
-                }
-              | {
-                  ok: false;
-                  status: number;
-                  error: string;
-                  tokenStatus: Array<{ index: number; status: string }>;
-                }
-            >;
-          };
-          const result = await synthesizeSpeech(body, { clientKey: "dev-server" });
-          res.statusCode = result.ok ? 200 : result.status;
-          res.setHeader("content-type", "application/json; charset=utf-8");
-          res.setHeader("cache-control", "no-store");
-          res.end(
-            JSON.stringify(
-              result.ok
-                ? {
-                    ok: true,
-                    audioUrl: result.audioUrl,
-                    audioBase64: result.audio ? Buffer.from(result.audio).toString("base64") : null,
-                    contentType: result.contentType,
-                    engine: result.engine,
-                    model: result.model ?? null,
-                    cached: result.cached,
-                    tokenStatus: result.tokenStatus,
-                  }
-                : { ok: false, error: result.error, tokenStatus: result.tokenStatus },
-            ),
-          );
-        } catch (error) {
-          res.statusCode = 500;
-          res.setHeader("content-type", "application/json; charset=utf-8");
-          res.end(
-            JSON.stringify({
-              ok: false,
-              error: error instanceof Error ? error.message : "Speech is unavailable.",
-            }),
-          );
-        }
-      });
     },
   };
 }
@@ -301,13 +175,7 @@ const speechIsolationHeaders = {
 // `0.0.0.0:8080` is the live-preview contract — don't change host/port.
 // The dev server starts once `src/router.tsx` and `src/routes/` exist — see
 // AGENTS.md § "First scaffold".
-export default defineConfig(({ command, isPreview, mode }) => {
-  // The dev speech middleware caches audio in Blob storage; Vite does not put
-  // non-VITE_ keys from `.env*` into process.env, so load the token ourselves.
-  const fileEnv = loadEnv(mode, process.cwd(), "");
-  if (fileEnv.BLOB_READ_WRITE_TOKEN && !process.env.BLOB_READ_WRITE_TOKEN) {
-    process.env.BLOB_READ_WRITE_TOKEN = fileEnv.BLOB_READ_WRITE_TOKEN;
-  }
+export default defineConfig(({ command, isPreview }) => {
   return {
   server: {
     host: "0.0.0.0",
@@ -325,10 +193,6 @@ export default defineConfig(({ command, isPreview, mode }) => {
   resolve: { tsconfigPaths: true },
   plugins: [
     pgliteBootstrapPlugin(),
-    // Keep the translation API available in the Vite preview as well as Nitro deploys.
-    devTranslateApiPlugin(),
-    // Same for the speech API (Nitro serves the real route in production/preview).
-    devTtsApiPlugin(),
     ortWorkerScriptPlugin(),
     // Before tanstackStart so /auth/popup never falls through to the SPA.
     authPopupPlugin(),

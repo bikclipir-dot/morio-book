@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   ArrowDown,
@@ -27,12 +27,19 @@ import { getPiperVoicesByLanguage, getRecommendedPiperVoice } from "@/lib/piper-
 import { normalizeCloudEngineOrder, type CloudEnginePriority } from "@/lib/speech-engines";
 import { type FishToken, useSettings } from "@/lib/store";
 import { cn } from "@/lib/utils";
+import { clearVoiceCache, getVoiceCacheInfo, type VoiceCacheInfo } from "@/lib/voice-cache";
 
 const cloudEngineInfo: Record<CloudEnginePriority, { title: string; hint: string }> = {
   fish: { title: "Fish Audio (free models)", hint: "s3-pro-free and s2.1-pro-free · needs a token" },
-  edge: { title: "Microsoft neural voice", hint: "Free · no token needed" },
-  google: { title: "Google voice", hint: "Free · no token needed · short phrases" },
+  freeapi: { title: "FreeApi neural voice", hint: "Free · no token needed · 580+ voices incl. Persian" },
+  google: { title: "Google voice", hint: "Free · no token needed · 55+ languages · not Persian" },
 };
+
+function formatBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 const tokenStatusLabels: Record<FishToken["status"], string> = {
   unknown: "Not used yet",
@@ -80,10 +87,31 @@ export function SpeechSettings() {
   const [tokenDraft, setTokenDraft] = useState("");
   const [tokenError, setTokenError] = useState<string | null>(null);
   const [voiceIdDraft, setVoiceIdDraft] = useState(fishVoiceId);
+  const [cacheInfo, setCacheInfo] = useState<VoiceCacheInfo | null>(null);
+  const [clearingCache, setClearingCache] = useState(false);
 
   useEffect(() => {
     setVoiceIdDraft(fishVoiceId);
   }, [fishVoiceId]);
+
+  const refreshCacheInfo = useCallback(async () => {
+    setCacheInfo(await getVoiceCacheInfo());
+  }, []);
+
+  useEffect(() => {
+    void refreshCacheInfo();
+  }, [refreshCacheInfo]);
+
+  async function clearSavedVoices() {
+    if (clearingCache) return;
+    setClearingCache(true);
+    try {
+      await clearVoiceCache();
+      await refreshCacheInfo();
+    } finally {
+      setClearingCache(false);
+    }
+  }
 
   function submitToken(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -208,8 +236,9 @@ export function SpeechSettings() {
           <span className="text-xs text-muted">First available wins</span>
         </div>
         <p className="text-xs leading-relaxed text-muted">
-          Only free models are used; paid Fish Audio models are never called. Move a voice up or down
-          to choose which one is tried first.
+          Cloud voices are called straight from this device — there is no server in between. Only
+          free services are used and each clip is saved on this device. Move a voice up or down to
+          choose which one is tried first.
         </p>
         <ol className="flex flex-col gap-1.5" aria-labelledby="cloud-priority-label">
           {orderedEngines.map((engine, index) => {
@@ -349,6 +378,39 @@ export function SpeechSettings() {
             Leave empty to use the default Fish Audio voice.
           </p>
         </div>
+      </div>
+      <div className="flex flex-col gap-2 rounded-xl bg-bg px-3 py-3 shadow-[var(--shadow-border)]">
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-sm font-medium">Saved voices on this device</p>
+            <p className="text-xs text-muted" aria-live="polite">
+              {!cacheInfo
+                ? "Checking this device's voice storage…"
+                : cacheInfo.clips
+                  ? `${cacheInfo.clips} clip${cacheInfo.clips === 1 ? "" : "s"} · ${formatBytes(cacheInfo.bytes)} stored in this browser`
+                  : "No clips saved yet. Read-aloud audio is stored here automatically."}
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="shrink-0"
+            disabled={!cacheInfo?.clips || clearingCache}
+            onClick={() => void clearSavedVoices()}
+          >
+            {clearingCache ? (
+              <LoaderCircle className="size-4 animate-spin" />
+            ) : (
+              <Trash2 className="size-4" />
+            )}
+            Clear
+          </Button>
+        </div>
+        <p className="text-[11px] leading-relaxed text-subtle">
+          Cloud speech lives only in this device&apos;s own storage (IndexedDB). Nothing is uploaded
+          to or cached on a server, and saved clips play again offline.
+        </p>
       </div>
       {canReadAloud ? (
         <div className="flex items-center justify-between gap-3 rounded-xl bg-bg px-3 py-3 shadow-[var(--shadow-border)]">
