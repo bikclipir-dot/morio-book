@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { App as CapacitorApp } from "@capacitor/app";
+import { Capacitor } from "@capacitor/core";
+import { StatusBar, Style } from "@capacitor/status-bar";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
-  BookOpen,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -23,10 +25,6 @@ import {
   Bookmark,
   ScanText,
   Volume2,
-  Play,
-  Pause,
-  SkipBack,
-  SkipForward,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -39,9 +37,8 @@ import {
   useSettings,
 } from "@/lib/store";
 import { translateBatchText, translateText } from "@/lib/translate";
-import { segmentPdfPage } from "@/lib/offline-ocr";
 import { recognizePageImage } from "@/lib/offline-ocr";
-import { isDesktopApp } from "@/lib/desktop-translation";
+import { setAndroidSystemBarTheme, supportsOfflineTranslation, translateOffline } from "@/lib/native-offline";
 import { cn } from "@/lib/utils";
 import { SpeechPlayer } from "./speech-player";
 import { OfflineTranslationSettings } from "./offline-translation-settings";
@@ -52,42 +49,6 @@ import {
   type SelectionPayload,
   type TextBlock,
 } from "./pdf-viewer";
-
-function groupTextBlocksByLayout(blocks: TextBlock[], regions: Array<{ left: number; top: number; width: number; height: number }>, pageNumber: number) {
-  const groups = new Map<number, TextBlock[]>();
-  const unassigned: TextBlock[] = [];
-
-  for (const block of blocks) {
-    const centerX = block.rect.left + block.rect.width / 2;
-    const centerY = block.rect.top + block.rect.height / 2;
-    const regionIndex = regions.findIndex((region) =>
-      centerX >= region.left && centerX <= region.left + region.width &&
-      centerY >= region.top && centerY <= region.top + region.height,
-    );
-    if (regionIndex < 0) unassigned.push(block);
-    else groups.set(regionIndex, [...(groups.get(regionIndex) ?? []), block]);
-  }
-
-  const merged = [...groups.entries()].map(([regionIndex, group]) => {
-    const left = Math.min(...group.map((block) => block.rect.left));
-    const top = Math.min(...group.map((block) => block.rect.top));
-    const right = Math.max(...group.map((block) => block.rect.left + block.rect.width));
-    const bottom = Math.max(...group.map((block) => block.rect.top + block.rect.height));
-    const isRtl = group.some((block) => /[\u0590-\u08ff]/u.test(block.text));
-    const ordered = [...group].sort((a, b) => {
-      const verticalDifference = a.rect.top - b.rect.top;
-      return Math.abs(verticalDifference) > 4 ? verticalDifference : isRtl ? b.rect.left - a.rect.left : a.rect.left - b.rect.left;
-    });
-    return {
-      ...ordered[0],
-      text: ordered.map((block) => block.text).join(" ").replace(/\s+/g, " ").trim(),
-      rect: { left, top, width: right - left, height: bottom - top },
-      parts: ordered.flatMap((block) => block.parts?.length ? block.parts : [{ text: block.text, rect: block.rect, fontSize: block.fontSize }]),
-      paragraphSignature: `layout-${pageNumber}-${regionIndex}`,
-    };
-  });
-  return [...merged, ...unassigned].sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
-}
 
 function BookmarkTree({ items, onSelect }: { items: PdfBookmark[]; onSelect: (page: number) => void }) {
   return (
@@ -121,7 +82,6 @@ function ReaderShell() {
   const mode = useSettings((s) => s.mode);
   const setMode = useSettings((s) => s.setMode);
   const autoTranslate = useSettings((s) => s.autoTranslate);
-  const autoOcr = useSettings((s) => s.autoOcr);
   const page = useSettings((s) => s.page);
   const zoom = useSettings((s) => s.zoom);
   const pdfSource = useSettings((s) => s.pdfSource);
@@ -129,7 +89,6 @@ function ReaderShell() {
   const history = useSettings((s) => s.history);
   const translationEngine = useSettings((s) => s.translationEngine);
   const setTheme = useSettings((s) => s.setTheme);
-  const setAutoOcr = useSettings((s) => s.setAutoOcr);
   const setPage = useSettings((s) => s.setPage);
   const setZoom = useSettings((s) => s.setZoom);
   const setPdfSource = useSettings((s) => s.setPdfSource);
@@ -137,12 +96,9 @@ function ReaderShell() {
   const setBookmarksOpen = useSettings((s) => s.setBookmarksOpen);
   const addHistory = useSettings((s) => s.addHistory);
   const translateWithSelectedEngine = useCallback(async (input: { text: string; sourceLang: string; targetLang: string }) => {
-    if (translationEngine === "offline" && isDesktopApp()) {
-      if (!window.electronAPI?.translateOffline) {
-        return { ok: false as const, error: "Offline translation is not available." };
-      }
+    if (translationEngine === "offline" && supportsOfflineTranslation()) {
       try {
-        const result = await window.electronAPI.translateOffline(input);
+        const result = await translateOffline(input);
         return { ok: true as const, text: result.text };
       } catch (error) {
         return { ok: false as const, error: error instanceof Error ? error.message : "Offline translation failed." };
@@ -178,13 +134,12 @@ function ReaderShell() {
     translation: string;
   } | null>(null);
   const [pageText, setPageText] = useState("");
-  const [pageTextItems, setPageTextItems] = useState<string[]>([]);
   const [translatedPageText, setTranslatedPageText] = useState<string | null>(null);
   const [pageBlocks, setPageBlocks] = useState<TextBlock[]>([]);
   const [pageBlocksPage, setPageBlocksPage] = useState(0);
   const [pageImage, setPageImage] = useState<Blob | null>(null);
   const [pageImagePage, setPageImagePage] = useState(0);
-  const ocrCacheRef = useRef(new Map<string, { text: string; items: string[]; blocks: TextBlock[] }>());
+  const ocrCacheRef = useRef(new Map<string, { text: string; blocks: TextBlock[] }>());
   const ocrDocumentKey = `${pdfSource}:${uploadName}`;
   const [pageImageSize, setPageImageSize] = useState({ width: 0, height: 0 });
   const [ocrRunning, setOcrRunning] = useState(false);
@@ -199,12 +154,27 @@ function ReaderShell() {
   const fileRef = useRef<HTMLInputElement>(null);
   const translatingFor = useRef<string | null>(null);
   const activePageRef = useRef(page);
-  const autoOcrPageRef = useRef<number | null>(null);
   const autoTranslatePageRef = useRef("");
   activePageRef.current = page;
   const [speechText, setSpeechText] = useState<{ text: string; label: string; lang: string } | null>(null);
+  const backStateRef = useRef({ settingsOpen, mobileBookmarksOpen, speechText, copyDialogOpen, showBtn, floatCard });
+  backStateRef.current = { settingsOpen, mobileBookmarksOpen, speechText, copyDialogOpen, showBtn, floatCard };
+  const [zoomIndicatorVisible, setZoomIndicatorVisible] = useState(false);
+  const zoomIndicatorTimerRef = useRef<number | null>(null);
   const stopSpeech = useCallback(() => {
     setSpeechText(null);
+  }, []);
+  const handleZoomChange = useCallback((nextZoom: number) => {
+    setZoom(nextZoom);
+    setZoomIndicatorVisible(true);
+    if (zoomIndicatorTimerRef.current !== null) window.clearTimeout(zoomIndicatorTimerRef.current);
+    zoomIndicatorTimerRef.current = window.setTimeout(() => {
+      setZoomIndicatorVisible(false);
+      zoomIndicatorTimerRef.current = null;
+    }, 1000);
+  }, [setZoom]);
+  useEffect(() => () => {
+    if (zoomIndicatorTimerRef.current !== null) window.clearTimeout(zoomIndicatorTimerRef.current);
   }, []);
   const speakText = useCallback((text: string, label: string, lang: string) => {
     const clean = text.trim();
@@ -214,7 +184,16 @@ function ReaderShell() {
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
-      document.documentElement.classList.toggle("dark", theme === "dark" || (theme === "system" && media.matches));
+      const isDark = theme === "dark" || (theme === "system" && media.matches);
+      const isAndroidApp = Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android";
+      document.documentElement.classList.toggle("dark", isDark);
+      document.documentElement.classList.toggle("android-app", isAndroidApp);
+      if (isAndroidApp) {
+        void StatusBar.setOverlaysWebView({ overlay: true }).catch(() => undefined);
+        void StatusBar.setBackgroundColor({ color: isDark ? "#08253f" : "#1688e8" }).catch(() => undefined);
+        void StatusBar.setStyle({ style: isDark ? Style.Dark : Style.Light }).catch(() => undefined);
+        void setAndroidSystemBarTheme(isDark).catch(() => undefined);
+      }
     };
     apply();
     media.addEventListener("change", apply);
@@ -222,6 +201,45 @@ function ReaderShell() {
     document.documentElement.dir = "ltr";
     return () => media.removeEventListener("change", apply);
   }, [theme]);
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "android") return;
+    let disposed = false;
+    let listener: { remove: () => Promise<void> } | undefined;
+    void CapacitorApp.addListener("backButton", () => {
+      const state = backStateRef.current;
+      if (state.settingsOpen) {
+        setSettingsOpen(false);
+        return;
+      }
+      if (state.mobileBookmarksOpen) {
+        setMobileBookmarksOpen(false);
+        return;
+      }
+      if (state.speechText) {
+        stopSpeech();
+        return;
+      }
+      if (state.copyDialogOpen) {
+        setCopyDialogOpen(false);
+        return;
+      }
+      if (state.showBtn || state.floatCard) {
+        setShowBtn(false);
+        setFloatCard(null);
+        setPending(null);
+        return;
+      }
+      void CapacitorApp.exitApp();
+    }).then((handle) => {
+      if (disposed) void handle.remove();
+      else listener = handle;
+    });
+    return () => {
+      disposed = true;
+      void listener?.remove();
+    };
+  }, [stopSpeech]);
 
   useEffect(() => {
     let alive = true;
@@ -358,7 +376,6 @@ function ReaderShell() {
     if (!file) return;
     ocrCacheRef.current.clear();
     setTranslatedPageText(null);
-    setPageTextItems([]);
     await saveUploadedPdf(file);
     const buffer = await file.arrayBuffer();
     setPdfSource("upload", file.name);
@@ -382,7 +399,7 @@ function ReaderShell() {
       const blocks = pageBlocks.filter((block) => block.text.trim());
       if (!blocks.length) throw new Error("No text was detected on this page.");
       let paragraphTranslations: string[];
-      if (translationEngine === "offline" && isDesktopApp()) {
+      if (translationEngine === "offline" && supportsOfflineTranslation()) {
         const offlineResults = await Promise.all(blocks.map((block) =>
           translateWithSelectedEngine({ text: block.text, sourceLang, targetLang }),
         ));
@@ -458,7 +475,6 @@ function ReaderShell() {
   const runPageOcr = useCallback(async () => {
     const requestedPage = page;
     if (!pageImage || pageImagePage !== requestedPage || !pageImageSize.width || !pageImageSize.height || ocrRunning) return;
-    autoOcrPageRef.current = requestedPage;
     setOcrRunning(true);
     setError(null);
     try {
@@ -479,10 +495,8 @@ function ReaderShell() {
           color: "currentColor",
         };
       });
-      const items = result.items.map((item) => item.text);
-      ocrCacheRef.current.set(`${ocrDocumentKey}:${requestedPage}`, { text: result.text, items, blocks });
+      ocrCacheRef.current.set(`${ocrDocumentKey}:${requestedPage}`, { text: result.text, blocks });
       setPageText(result.text);
-      setPageTextItems(items);
       setPageBlocks(blocks);
       setPageBlocksPage(requestedPage);
       setTranslatedBlocks(null);
@@ -498,16 +512,8 @@ function ReaderShell() {
   }, [ocrDocumentKey, ocrRunning, page, pageImage, pageImagePage, pageImageSize.height, pageImageSize.width]);
 
   useEffect(() => {
-    autoOcrPageRef.current = null;
     autoTranslatePageRef.current = "";
   }, [page]);
-
-  useEffect(() => {
-    if (!autoOcr || pageImagePage !== page || pageBlocksPage !== page || pageBlocks.length > 0 || ocrRunning) return;
-    if (autoOcrPageRef.current === page) return;
-    autoOcrPageRef.current = page;
-    void runPageOcr();
-  }, [autoOcr, page, pageBlocks.length, pageBlocksPage, pageImagePage, ocrRunning, runPageOcr]);
 
   useEffect(() => {
     if (!autoTranslate || pageBlocksPage !== page || !pageBlocks.length || pageTranslating) return;
@@ -575,6 +581,7 @@ function ReaderShell() {
   return (
     <div className="glass-root flex h-dvh flex-col bg-bg text-fg">
       <div className="glass-backdrop" aria-hidden="true" />
+      <div className="system-nav-gradient" aria-hidden="true" />
       <header className="glass-panel reader-header flex shrink-0 items-center gap-2 bg-[var(--header)] px-2 py-1.5 text-white sm:px-3">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <img
@@ -662,19 +669,16 @@ function ReaderShell() {
             size="icon-sm"
             aria-label="Zoom out"
             className="hidden sm:inline-flex"
-            onClick={() => setZoom(zoom - 0.1)}
+            onClick={() => handleZoomChange(zoom - 0.1)}
           >
             <Minus className="size-4" />
           </Button>
-          <span className="hidden min-w-10 text-center text-[11px] tabular-nums text-muted sm:inline">
-            {Math.round(zoom * 100)}%
-          </span>
           <Button
             variant="ghost"
             size="icon-sm"
             aria-label="Zoom in"
             className="hidden sm:inline-flex"
-            onClick={() => setZoom(zoom + 0.1)}
+            onClick={() => handleZoomChange(zoom + 0.1)}
           >
             <Plus className="size-4" />
           </Button>
@@ -752,20 +756,24 @@ function ReaderShell() {
         ) : null}
       </header>
 
-      <nav className="mobile-dock fixed inset-x-0 bottom-0 z-40 flex flex-col border-t border-border bg-elevated/95 text-fg backdrop-blur-xl sm:hidden" dir="ltr" aria-label="Reader controls">
-        <div className="flex items-center gap-1 border-b border-border px-2 py-1">
-          <button type="button" className="mobile-dock-icon" aria-label="Zoom out" onClick={() => setZoom(zoom - 0.1)}><Minus className="size-4" /></button>
-          <button type="button" className="mobile-dock-icon" aria-label="Zoom in" onClick={() => setZoom(zoom + 0.1)}><Plus className="size-4" /></button>
-          <div className="flex flex-1 items-center justify-center gap-1">
-            <label className="flex items-center gap-1 rounded-full bg-bg-subtle px-3 py-1.5 text-sm tabular-nums text-muted">
-              <span className="sr-only">Go to page</span>
-              <input type="number" inputMode="numeric" min={1} max={Math.max(numPages, 1)} value={pageInput} aria-label="Current page" className="w-9 bg-transparent text-center font-medium text-fg outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" onChange={(event) => { const nextValue = event.target.value; const previousValue = pageInput; setPageInput(nextValue); if (nextValue.length > previousValue.length) { const nextPage = Number(nextValue); if (Number.isFinite(nextPage)) setPage(Math.min(Math.max(1, nextPage), Math.max(numPages, 1))); } }} onBlur={(event) => { const nextPage = Number(event.currentTarget.value); const normalized = Number.isFinite(nextPage) ? Math.min(Math.max(1, nextPage), Math.max(numPages, 1)) : page; setPage(normalized); setPageInput(String(normalized)); }} />
-              <span aria-hidden="true">/ {numPages}</span>
-            </label>
-          </div>
-          <span className="w-21 text-end text-xs tabular-nums text-subtle">{Math.round(zoom * 100)}%</span>
+      {zoomIndicatorVisible ? (
+        <div className="zoom-indicator fixed left-3 z-50 rounded-full border border-border bg-elevated/90 px-3 py-1.5 text-xs font-medium tabular-nums text-fg shadow-[var(--shadow-float)] backdrop-blur-xl" role="status" aria-live="polite">
+          {Math.round(zoom * 100)}%
         </div>
-        <div className="flex items-stretch px-1 pt-1">
+      ) : null}
+      <div className="mobile-pagecontrol flex items-center justify-center gap-2 w-[calc(100%-1rem)] left-[0.5rem] fixed z-40 sm:hidden">
+        <div className="flex items-center justify-center rounded-full border border-white/20 p-0 bg-elevated/60 backdrop-blur-sm">
+          <button type="button" className="mobile-dock-icon" aria-label="Previous page" disabled={!canPrev} onClick={() => { setPage(page - 1); dismissTransient(); }}><ChevronLeft className="size-5" /></button>
+          <label className="flex items-center gap-1 rounded-full bg-elevated/40 px-3 py-1.5 text-sm tabular-nums text-muted">
+            <span className="sr-only">Go to page</span>
+            <input type="number" inputMode="numeric" min={1} max={Math.max(numPages, 1)} value={pageInput} aria-label="Current page" className="w-9 bg-transparent text-center font-medium text-fg outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" onChange={(event) => { const nextValue = event.target.value; const previousValue = pageInput; setPageInput(nextValue); if (nextValue.length > previousValue.length) { const nextPage = Number(nextValue); if (Number.isFinite(nextPage)) setPage(Math.min(Math.max(1, nextPage), Math.max(numPages, 1))); } }} onBlur={(event) => { const nextPage = Number(event.currentTarget.value); const normalized = Number.isFinite(nextPage) ? Math.min(Math.max(1, nextPage), Math.max(numPages, 1)) : page; setPage(normalized); setPageInput(String(normalized)); }} />
+            <span aria-hidden="true">/ {numPages}</span>
+          </label>
+          <button type="button" className="mobile-dock-icon" aria-label="Next page" disabled={!canNext} onClick={() => { setPage(page + 1); dismissTransient(); }}><ChevronRight className="size-5" /></button>
+        </div>
+      </div>
+      <nav className="mobile-dock fixed bottom-0 left-1/2 z-40 flex w-[calc(100%-1rem)] max-w-sm -translate-x-1/2 flex-col rounded-3xl border border-border bg-elevated/80 p-2 text-fg backdrop-blur-sm sm:hidden" dir="ltr" aria-label="Reader controls">
+        <div className="flex items-stretch pt-1">
           <button type="button" className="mobile-dock-tab" aria-busy={ocrRunning} disabled={ocrRunning || !pageImage || pageImagePage !== page} onClick={() => void runPageOcr()}>
             {ocrRunning ? <LoaderCircle className="size-5 animate-spin" /> : <ScanText className="size-5" />}
             <span>Scan</span>
@@ -798,7 +806,7 @@ function ReaderShell() {
       ) : null}
 
       <div
-        className="flex min-h-0 flex-1 flex-col pb-[calc(7.25rem+env(safe-area-inset-bottom))] sm:pb-0 md:flex-row"
+        className="flex min-h-0 flex-1 flex-col sm:pb-0 md:flex-row"
       >
         {bookmarks.length ? (
           <aside className={cn("relative hidden min-h-0 shrink-0 flex-col border-b border-border bg-elevated/40 md:flex md:h-full md:border-b-0 md:border-e", bookmarksOpen ? "md:w-64" : "md:w-10")} aria-label="PDF bookmarks">
@@ -825,7 +833,7 @@ function ReaderShell() {
           source={pdfData}
           page={Math.min(page, numPages)}
           zoom={zoom}
-          onZoomChange={setZoom}
+          onZoomChange={handleZoomChange}
           onBookmarks={setBookmarks}
           onNumPages={(n) => {
             setNumPages(n);
@@ -839,12 +847,10 @@ function ReaderShell() {
             setPageImageSize({ width, height });
             setPageImagePage(pageNumber);
           }}
-          onTextItems={setPageTextItems}
           onTextBlocks={(blocks, pageNumber) => {
             const cachedOcr = ocrCacheRef.current.get(`${ocrDocumentKey}:${pageNumber}`);
             if (cachedOcr) {
               setPageText(cachedOcr.text);
-              setPageTextItems(cachedOcr.items);
               setPageBlocks(cachedOcr.blocks);
               setPageBlocksPage(pageNumber);
               return;
@@ -870,13 +876,6 @@ function ReaderShell() {
               return next.length ? next : null;
             });
           }}
-          onSwipePage={(direction) => {
-            const nextPage = page + (direction === "next" ? 1 : -1);
-            if (nextPage >= 1 && nextPage <= numPages) {
-              setPage(nextPage);
-              dismissTransient();
-            }
-          }}
           translatedBlocks={translatedBlocks}
           ocrBlocks={pageBlocksPage === page && pageBlocks.some((block) => block.paragraphSignature?.startsWith("ocr-")) ? pageBlocks : []}
           ocrRunning={ocrRunning}
@@ -897,7 +896,7 @@ function ReaderShell() {
       {showBtn && pending ? (
         <div
           data-translation-ui=""
-          className="translation-actions fixed z-40 flex h-10 items-center gap-1 rounded-full border border-white/20 p-1 text-sm font-medium text-white shadow-[var(--shadow-float)]"
+          className=" bg-elevated/80 backdrop-blur-sm fixed z-40 flex h-10 items-center gap-1 rounded-full border border-white/20 p-1 text-sm font-medium text-white shadow-[var(--shadow-float)]"
           style={{ left: btnPos.x, top: btnPos.y }}
         >
           <button
@@ -988,7 +987,7 @@ function ReaderShell() {
       />
 
 
-      {speechText ? <SpeechPlayer text={speechText.text} label={speechText.label} lang={speechText.lang} onClose={stopSpeech} /> : null}
+      {speechText ? <SpeechPlayer key={`${speechText.lang}:${speechText.text}`} text={speechText.text} label={speechText.label} lang={speechText.lang} onClose={stopSpeech} /> : null}
 
       {copyDialogOpen ? (
         <div
@@ -1101,19 +1100,14 @@ function SettingsDialog({
   const targetLang = useSettings((s) => s.targetLang);
   const mode = useSettings((s) => s.mode);
   const autoTranslate = useSettings((s) => s.autoTranslate);
-  const autoOcr = useSettings((s) => s.autoOcr);
   const theme = useSettings((s) => s.theme);
   const pdfDarkMode = useSettings((s) => s.pdfDarkMode);
-  const zoom = useSettings((s) => s.zoom);
   const setSourceLang = useSettings((s) => s.setSourceLang);
   const setTargetLang = useSettings((s) => s.setTargetLang);
   const setMode = useSettings((s) => s.setMode);
   const setAutoTranslate = useSettings((s) => s.setAutoTranslate);
-  const setAutoOcr = useSettings((s) => s.setAutoOcr);
   const setTheme = useSettings((s) => s.setTheme);
   const setPdfDarkMode = useSettings((s) => s.setPdfDarkMode);
-  const setZoom = useSettings((s) => s.setZoom);
-  const pdfSource = useSettings((s) => s.pdfSource);
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -1121,7 +1115,7 @@ function SettingsDialog({
         <Dialog.Overlay className="reader-dialog-overlay fixed inset-0 z-50 bg-bg/70 backdrop-blur-md" />
         <Dialog.Content
           data-settings-root=""
-          className="reader-settings-panel fixed start-0 top-0 z-50 flex h-dvh w-full max-w-md flex-col overflow-hidden border-e border-border bg-bg shadow-[var(--shadow-float)] outline-none"
+          className="reader-settings-panel reader-settings-drawer fixed start-0 top-0 z-50 flex h-dvh w-full max-w-md flex-col overflow-hidden border-e border-border bg-bg shadow-[var(--shadow-float)] outline-none"
         >
           <div className="flex items-center justify-between border-b border-border px-4 py-3">
             <Dialog.Title className="text-sm font-medium">Settings</Dialog.Title>
@@ -1171,14 +1165,6 @@ function SettingsDialog({
 
             <section className="space-y-3">
               <div className="space-y-3">
-                <h3 className="text-xs font-medium text-muted">Automatic page actions</h3>
-                <div className="flex items-center justify-between gap-3 rounded-xl bg-bg px-3 py-3 shadow-[var(--shadow-border)]">
-                  <div>
-                    <p className="text-sm font-medium">Auto paragraph grouping</p>
-                    <p className="text-[11px] text-subtle">Recognize scanned pages when you open them.</p>
-                  </div>
-                  <Switch checked={autoOcr} onCheckedChange={setAutoOcr} aria-label="Auto paragraph grouping" />
-                </div>
                 <div className="flex items-center justify-between gap-3 rounded-xl bg-bg px-3 py-3 shadow-[var(--shadow-border)]">
                   <div>
                     <p className="text-sm font-medium">Auto-translate</p>
@@ -1219,30 +1205,6 @@ function SettingsDialog({
                   <p className="text-[11px] text-subtle">Apply dark rendering to the PDF only.</p>
                 </div>
                 <Switch checked={pdfDarkMode} onCheckedChange={setPdfDarkMode} aria-label="Dark PDF mode" />
-              </div>
-              <div className="flex items-center justify-between gap-3 rounded-xl bg-bg px-3 py-3 shadow-[var(--shadow-border)] sm:hidden">
-                <p className="text-sm font-medium">Page size</p>
-                <div className="flex items-center gap-1">
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    onClick={() => setZoom(zoom - 0.1)}
-                    aria-label="Zoom out"
-                  >
-                    <Minus className="size-4" />
-                  </Button>
-                  <span className="min-w-10 text-center text-xs tabular-nums text-muted">
-                    {Math.round(zoom * 100)}%
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    onClick={() => setZoom(zoom + 0.1)}
-                    aria-label="Zoom in"
-                  >
-                    <Plus className="size-4" />
-                  </Button>
-                </div>
               </div>
             </section>
 

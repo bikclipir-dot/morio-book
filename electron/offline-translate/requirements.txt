@@ -1,4 +1,3 @@
 offline-translate
 onnxruntime
-piper-tts
 pyinstaller

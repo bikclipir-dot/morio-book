@@ -28,7 +28,3 @@ export const SOURCE_LANGUAGES: Language[] = [
 export const TARGET_LANGUAGES: Language[] = SOURCE_LANGUAGES.filter(
   (lang) => lang.code !== "auto",
 );
-
-export function languageLabel(code: string): string {
-  return SOURCE_LANGUAGES.find((lang) => lang.code === code)?.label ?? code;
-}

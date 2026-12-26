@@ -50,14 +50,3 @@ export async function loadUploadedPdf(): Promise<{
   db.close();
   return result;
 }
-
-export async function clearUploadedPdf(): Promise<void> {
-  const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE, "readwrite");
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-    tx.objectStore(STORE).delete(KEY);
-  });
-  db.close();
-}
