@@ -15,9 +15,9 @@ function formatTime(seconds: number) {
 
 const engineNames: Record<SpeechChunkEngine, string> = {
   fish: "Fish Audio",
-  edge: "Neural voice",
+  freeapi: "FreeApi voice",
   google: "Google voice",
-  cache: "Saved voice",
+  cache: "Saved on device",
   piper: "Piper offline",
 };
 
