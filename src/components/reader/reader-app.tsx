@@ -185,8 +185,10 @@ function ReaderShell() {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
       const isDark = theme === "dark" || (theme === "system" && media.matches);
+      const isAndroidApp = Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android";
       document.documentElement.classList.toggle("dark", isDark);
-      if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android") {
+      document.documentElement.classList.toggle("android-app", isAndroidApp);
+      if (isAndroidApp) {
         void StatusBar.setOverlaysWebView({ overlay: true }).catch(() => undefined);
         void StatusBar.setBackgroundColor({ color: isDark ? "#08253f" : "#1688e8" }).catch(() => undefined);
         void StatusBar.setStyle({ style: isDark ? Style.Dark : Style.Light }).catch(() => undefined);
@@ -579,6 +581,7 @@ function ReaderShell() {
   return (
     <div className="glass-root flex h-dvh flex-col bg-bg text-fg">
       <div className="glass-backdrop" aria-hidden="true" />
+      <div className="system-nav-gradient" aria-hidden="true" />
       <header className="glass-panel reader-header flex shrink-0 items-center gap-2 bg-[var(--header)] px-2 py-1.5 text-white sm:px-3">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <img
@@ -769,7 +772,7 @@ function ReaderShell() {
           <button type="button" className="mobile-dock-icon" aria-label="Next page" disabled={!canNext} onClick={() => { setPage(page + 1); dismissTransient(); }}><ChevronRight className="size-5" /></button>
         </div>
       </div>
-      <nav className="mobile-dock fixed inset-x-0 bottom-0 z-40 flex flex-col px-2 pt-2 text-fg sm:hidden" dir="ltr" aria-label="Reader controls">
+      <nav className="mobile-dock fixed bottom-0 left-1/2 z-40 flex w-[calc(100%-1rem)] max-w-sm -translate-x-1/2 flex-col rounded-3xl border border-border bg-elevated/80 p-2 text-fg backdrop-blur-sm sm:hidden" dir="ltr" aria-label="Reader controls">
         <div className="flex items-stretch pt-1">
           <button type="button" className="mobile-dock-tab" aria-busy={ocrRunning} disabled={ocrRunning || !pageImage || pageImagePage !== page} onClick={() => void runPageOcr()}>
             {ocrRunning ? <LoaderCircle className="size-5 animate-spin" /> : <ScanText className="size-5" />}

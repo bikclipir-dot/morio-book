@@ -1,12 +1,16 @@
 const DATABASE_NAME = "morio-piper-models";
-const DATABASE_VERSION = 1;
+const DATABASE_VERSION = 2;
 const ASSET_STORE = "assets";
 const VOICE_STORE = "voices";
+const RENDER_STORE = "renders";
+const MAX_CACHED_RENDERS = 120;
+const RENDERS_BETWEEN_PRUNES = 20;
 export const PIPER_VOICE_BASE_URL =
   "https://huggingface.co/rhasspy/piper-voices/resolve/main/";
 
 type StoredAsset = { url: string; blob: Blob };
 type StoredVoice = { id: string; installedAt: number };
+type StoredRender = { id: string; blob: Blob; createdAt: number };
 
 let databasePromise: Promise<IDBDatabase> | undefined;
 
@@ -25,6 +29,9 @@ function openDatabase(): Promise<IDBDatabase> {
         }
         if (!database.objectStoreNames.contains(VOICE_STORE)) {
           database.createObjectStore(VOICE_STORE, { keyPath: "id" });
+        }
+        if (!database.objectStoreNames.contains(RENDER_STORE)) {
+          database.createObjectStore(RENDER_STORE, { keyPath: "id" });
         }
       };
       request.onsuccess = () => resolve(request.result);
@@ -112,4 +119,78 @@ export async function markPiperVoiceDownloaded(voiceId: string): Promise<void> {
     transaction.onerror = () => reject(transaction.error ?? new Error("Could not save voice status."));
     transaction.onabort = () => reject(transaction.error ?? new Error("Voice status save was aborted."));
   });
+}
+
+let rendersSincePrune = 0;
+
+async function renderKey(voiceId: string, text: string): Promise<string | null> {
+  if (typeof crypto === "undefined" || !crypto.subtle) return null;
+  const bytes = new TextEncoder().encode(`${voiceId}\n${text}`);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  const hex = Array.from(new Uint8Array(digest), (value) =>
+    value.toString(16).padStart(2, "0"),
+  ).join("");
+  return `piper:${hex.slice(0, 40)}`;
+}
+
+/** Previously synthesized Piper audio for this voice and text, so replays are instant. */
+export async function readPiperRender(voiceId: string, text: string): Promise<Blob | undefined> {
+  if (typeof indexedDB === "undefined") return undefined;
+  try {
+    const id = await renderKey(voiceId, text);
+    if (!id) return undefined;
+    const database = await openDatabase();
+    const transaction = database.transaction(RENDER_STORE, "readonly");
+    const record = await requestResult<StoredRender | undefined>(
+      transaction.objectStore(RENDER_STORE).get(id),
+    );
+    return record?.blob;
+  } catch {
+    return undefined;
+  }
+}
+
+async function prunePiperRenders(database: IDBDatabase): Promise<void> {
+  const entries = await new Promise<StoredRender[]>((resolve, reject) => {
+    const transaction = database.transaction(RENDER_STORE, "readonly");
+    const request = transaction.objectStore(RENDER_STORE).getAll();
+    request.onsuccess = () => resolve(request.result as StoredRender[]);
+    request.onerror = () => reject(request.error);
+  });
+  if (entries.length <= MAX_CACHED_RENDERS) return;
+
+  const staleIds = entries
+    .sort((first, second) => first.createdAt - second.createdAt)
+    .slice(0, entries.length - MAX_CACHED_RENDERS)
+    .map((entry) => entry.id);
+  const transaction = database.transaction(RENDER_STORE, "readwrite");
+  const store = transaction.objectStore(RENDER_STORE);
+  for (const id of staleIds) store.delete(id);
+  await new Promise<void>((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error);
+  });
+}
+
+export async function savePiperRender(voiceId: string, text: string, blob: Blob): Promise<void> {
+  if (typeof indexedDB === "undefined") return;
+  const id = await renderKey(voiceId, text);
+  if (!id) return;
+  const database = await openDatabase();
+  const transaction = database.transaction(RENDER_STORE, "readwrite");
+  transaction
+    .objectStore(RENDER_STORE)
+    .put({ id, blob, createdAt: Date.now() } satisfies StoredRender);
+  await new Promise<void>((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error ?? new Error("Could not cache speech."));
+    transaction.onabort = () => reject(transaction.error ?? new Error("Speech cache write was aborted."));
+  });
+
+  rendersSincePrune += 1;
+  if (rendersSincePrune >= RENDERS_BETWEEN_PRUNES) {
+    rendersSincePrune = 0;
+    await prunePiperRenders(database).catch(() => undefined);
+  }
 }

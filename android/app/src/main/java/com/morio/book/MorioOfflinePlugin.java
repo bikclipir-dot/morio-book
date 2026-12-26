@@ -50,10 +50,13 @@ public class MorioOfflinePlugin extends Plugin {
         getActivity().runOnUiThread(() -> {
             Window window = getActivity().getWindow();
             View decor = window.getDecorView();
+            // Draw the web view behind the system bars so the app can paint its own
+            // gradient navigation bar instead of a flat colour.
+            WindowCompat.setDecorFitsSystemWindows(window, false);
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
                 window.setStatusBarColor(Color.parseColor(dark ? "#08253f" : "#1688e8"));
-                window.setNavigationBarColor(Color.parseColor(dark ? "#12110f" : "#f3efe6"));
             }
+            window.setNavigationBarColor(Color.TRANSPARENT);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 window.setNavigationBarContrastEnforced(false);
             }

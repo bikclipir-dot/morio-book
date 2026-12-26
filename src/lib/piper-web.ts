@@ -7,8 +7,11 @@ import {
   markPiperVoiceDownloaded,
   PIPER_VOICE_BASE_URL,
   readPiperAsset,
+  readPiperRender,
   savePiperAsset,
+  savePiperRender,
 } from "@/lib/piper-model-store";
+import { splitSpeechText } from "@/lib/speech-text";
 
 type PiperVoiceInfo = import("piper-tts-web").PiperWebVoiceInfo & {
   files: Record<string, { size_bytes: number }>;
@@ -210,59 +213,16 @@ type ParsedWav = { format: WavFormat; data: Uint8Array };
 
 // The bundled phonemizer aborts on long inputs, so text is synthesized sentence by sentence.
 const MAX_SPEECH_CHUNK_CHARS = 260;
+// The first chunk stays short so playback can start while the rest is synthesized.
+const FIRST_SPEECH_CHUNK_CHARS = 110;
 const MIN_RETRY_SPLIT_CHARS = 60;
 
-function splitLongSentence(sentence: string, maxChars: number): string[] {
-  const pieces: string[] = [];
-  let current = "";
-  for (const word of sentence.split(/\s+/)) {
-    if (word.length > maxChars) {
-      if (current) {
-        pieces.push(current);
-        current = "";
-      }
-      for (let index = 0; index < word.length; index += maxChars) {
-        pieces.push(word.slice(index, index + maxChars));
-      }
-      continue;
-    }
-    if (current && current.length + 1 + word.length > maxChars) {
-      pieces.push(current);
-      current = word;
-    } else {
-      current = current ? `${current} ${word}` : word;
-    }
-  }
-  if (current) pieces.push(current);
-  return pieces;
-}
-
-export function splitSpeechText(text: string): string[] {
-  const normalized = text.replace(/\s+/g, " ").trim();
-  if (!normalized) return [];
-
-  const chunks: string[] = [];
-  let current = "";
-  const flush = () => {
-    if (!current) return;
-    chunks.push(current);
-    current = "";
-  };
-
-  for (const sentence of normalized.match(/[^.!?؟…]+[.!?؟…]*/gu) ?? [normalized]) {
-    const trimmed = sentence.trim();
-    if (!trimmed) continue;
-    if (trimmed.length > MAX_SPEECH_CHUNK_CHARS) {
-      flush();
-      chunks.push(...splitLongSentence(trimmed, MAX_SPEECH_CHUNK_CHARS));
-      continue;
-    }
-    if (current && current.length + 1 + trimmed.length > MAX_SPEECH_CHUNK_CHARS) flush();
-    current = current ? `${current} ${trimmed}` : trimmed;
-  }
-  flush();
-
-  return chunks.filter((chunk) => /[\p{L}\p{N}]/u.test(chunk));
+function splitStreamingChunks(text: string): string[] {
+  const chunks = splitSpeechText(text, MAX_SPEECH_CHUNK_CHARS);
+  const firstChunk = chunks[0];
+  if (!firstChunk || firstChunk.length <= FIRST_SPEECH_CHUNK_CHARS) return chunks;
+  const [head, ...rest] = splitSpeechText(firstChunk, FIRST_SPEECH_CHUNK_CHARS);
+  return head ? [head, ...rest, ...chunks.slice(1)] : chunks;
 }
 
 function parseWav(buffer: ArrayBuffer): ParsedWav {
@@ -400,12 +360,17 @@ async function synthesizeChunk(
   }
 }
 
-export async function synthesizePiperWebSpeech(
+/**
+ * Synthesizes text chunk by chunk, yielding each WAV as soon as it is ready so
+ * the player can start speaking before the whole text is rendered. Finished
+ * chunks are cached by voice and text, which makes replays instant.
+ */
+export async function* streamPiperWebSpeech(
   text: string,
   language: string,
   preferredVoiceId?: string,
   onProgress?: (fraction: number) => void,
-): Promise<Blob> {
+): AsyncGenerator<Blob> {
   const voices = await getPiperWebVoices();
   const languageVoices = voices.filter((voice) => voice.code === language);
   const voice =
@@ -417,15 +382,37 @@ export async function synthesizePiperWebSpeech(
     throw new Error("Download this Piper voice in Voice library before using it.");
   }
 
-  const chunks = splitSpeechText(text);
+  const chunks = splitStreamingChunks(text);
   if (!chunks.length) throw new Error("This text has nothing to read aloud.");
 
   const runtime = await getRuntime();
-  const wavs: ParsedWav[] = [];
-  for (let index = 0; index < chunks.length; index++) {
-    const blobs = await synthesizeChunk(runtime, chunks[index], voice.id);
+  for (const [index, chunk] of chunks.entries()) {
+    const cached = await readPiperRender(voice.id, chunk);
+    if (cached) {
+      onProgress?.((index + 1) / chunks.length);
+      yield cached;
+      continue;
+    }
+
+    const blobs = await synthesizeChunk(runtime, chunk, voice.id);
+    const wavs: ParsedWav[] = [];
     for (const blob of blobs) wavs.push(parseWav(await blob.arrayBuffer()));
+    const audio = mergeWavFiles(wavs);
+    void savePiperRender(voice.id, chunk, audio).catch(() => undefined);
     onProgress?.((index + 1) / chunks.length);
+    yield audio;
+  }
+}
+
+export async function synthesizePiperWebSpeech(
+  text: string,
+  language: string,
+  preferredVoiceId?: string,
+  onProgress?: (fraction: number) => void,
+): Promise<Blob> {
+  const wavs: ParsedWav[] = [];
+  for await (const audio of streamPiperWebSpeech(text, language, preferredVoiceId, onProgress)) {
+    wavs.push(parseWav(await audio.arrayBuffer()));
   }
   return mergeWavFiles(wavs);
 }

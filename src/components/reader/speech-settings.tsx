@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Download, LoaderCircle, RefreshCw, Search, Star, X } from "lucide-react";
+import { Download, KeyRound, LoaderCircle, Plus, RefreshCw, Search, Star, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { type OfflineDownloadProgress, type PiperVoice } from "@/lib/desktop-translation";
 import {
   downloadPiperVoice,
@@ -11,11 +12,34 @@ import {
   supportsPiperSpeech,
 } from "@/lib/native-offline";
 import { getPiperVoicesByLanguage, getRecommendedPiperVoice } from "@/lib/piper-voices";
-import { useSettings } from "@/lib/store";
+import { type FishToken, useSettings } from "@/lib/store";
+import { cn } from "@/lib/utils";
+
+const tokenStatusLabels: Record<FishToken["status"], string> = {
+  unknown: "Not used yet",
+  ok: "Working",
+  invalid: "Invalid token",
+  exhausted: "Out of credit",
+  rate_limited: "Rate limited",
+  error: "Temporarily unavailable",
+};
+
+function tokenStatusClass(status: FishToken["status"]) {
+  if (status === "ok") return "text-accent";
+  if (status === "invalid" || status === "exhausted") return "text-destructive";
+  return "text-muted";
+}
 
 export function SpeechSettings() {
   const speechRate = useSettings((state) => state.speechRate);
   const setSpeechRate = useSettings((state) => state.setSpeechRate);
+  const speechEngine = useSettings((state) => state.speechEngine);
+  const setSpeechEngine = useSettings((state) => state.setSpeechEngine);
+  const fishTokens = useSettings((state) => state.fishTokens);
+  const addFishToken = useSettings((state) => state.addFishToken);
+  const removeFishToken = useSettings((state) => state.removeFishToken);
+  const fishVoiceId = useSettings((state) => state.fishVoiceId);
+  const setFishVoiceId = useSettings((state) => state.setFishVoiceId);
   const catalog = useSettings((state) => state.piperVoiceCatalog);
   const setCatalog = useSettings((state) => state.setPiperVoiceCatalog);
   const voiceIds = useSettings((state) => state.piperVoiceIds);
@@ -28,6 +52,29 @@ export function SpeechSettings() {
   const [downloadingVoiceId, setDownloadingVoiceId] = useState<string | null>(null);
   const [progress, setProgress] = useState<OfflineDownloadProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [tokenDraft, setTokenDraft] = useState("");
+  const [tokenError, setTokenError] = useState<string | null>(null);
+  const [voiceIdDraft, setVoiceIdDraft] = useState(fishVoiceId);
+
+  useEffect(() => {
+    setVoiceIdDraft(fishVoiceId);
+  }, [fishVoiceId]);
+
+  function submitToken(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const value = tokenDraft.trim();
+    if (!value) return;
+    if (fishTokens.some((token) => token.value === value)) {
+      setTokenError("This token is already saved.");
+      return;
+    }
+    if (!addFishToken(value)) {
+      setTokenError("Enter a valid Fish Audio token (6-256 characters, no spaces).");
+      return;
+    }
+    setTokenDraft("");
+    setTokenError(null);
+  }
 
   useEffect(() => {
     if (!nativeSpeech) return;
@@ -111,6 +158,116 @@ export function SpeechSettings() {
         <div className="flex justify-between text-[11px] text-subtle">
           <span>Slower</span>
           <span>Faster</span>
+        </div>
+      </div>
+      <div className="flex items-center justify-between gap-3 rounded-xl bg-bg px-3 py-3 shadow-[var(--shadow-border)]">
+        <div className="min-w-0">
+          <p id="speech-cloud-label" className="text-sm font-medium">
+            Cloud voices
+          </p>
+          <p className="text-xs text-muted">
+            Fish Audio first, then free neural voices. Off means Piper offline only.
+          </p>
+        </div>
+        <Switch
+          checked={speechEngine === "auto"}
+          onCheckedChange={(checked) => setSpeechEngine(checked ? "auto" : "piper")}
+          aria-labelledby="speech-cloud-label"
+        />
+      </div>
+      <div className="flex flex-col gap-2.5 rounded-xl bg-bg px-3 py-3 shadow-[var(--shadow-border)]">
+        <div className="flex items-center gap-2">
+          <KeyRound className="size-4 shrink-0 text-muted" aria-hidden="true" />
+          <h4 className="text-sm font-medium">Fish Audio tokens</h4>
+          <span className="ms-auto text-xs tabular-nums text-muted">{fishTokens.length}/10</span>
+        </div>
+        <p className="text-xs leading-relaxed text-muted">
+          Tokens stay on this device and are only sent to Fish Audio. Each token tries the free
+          models (s3-pro-free, s2.1-pro-free) before paid ones, and the next token takes over
+          when one runs out of credit.
+        </p>
+        <form onSubmit={submitToken} className="flex min-w-0 items-center gap-2">
+          <label className="sr-only" htmlFor="fish-token-input">
+            Fish Audio API token
+          </label>
+          <input
+            id="fish-token-input"
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            value={tokenDraft}
+            onChange={(event) => {
+              setTokenDraft(event.target.value);
+              if (tokenError) setTokenError(null);
+            }}
+            placeholder="Paste a Fish Audio API token"
+            className="h-9 min-w-0 flex-1 rounded-lg border border-border bg-elevated px-2.5 text-sm text-fg outline-none placeholder:text-subtle focus-visible:ring-2 focus-visible:ring-accent"
+          />
+          <Button
+            type="submit"
+            variant="outline"
+            size="sm"
+            className="shrink-0"
+            disabled={!tokenDraft.trim() || fishTokens.length >= 10}
+          >
+            <Plus className="size-4" />
+            Add
+          </Button>
+        </form>
+        {tokenError ? (
+          <p role="alert" className="text-xs text-destructive">
+            {tokenError}
+          </p>
+        ) : null}
+        {fishTokens.length ? (
+          <ul className="flex flex-col gap-1.5">
+            {fishTokens.map((token, index) => (
+              <li
+                key={token.id}
+                className="flex items-center gap-2 rounded-lg bg-elevated px-2.5 py-2"
+              >
+                <span className="shrink-0 text-xs tabular-nums text-subtle">#{index + 1}</span>
+                <span className="min-w-0 flex-1 truncate font-mono text-xs text-fg">
+                  {"••••••••" + token.value.slice(-4)}
+                </span>
+                <span className={cn("shrink-0 text-[11px]", tokenStatusClass(token.status))}>
+                  {tokenStatusLabels[token.status]}
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="shrink-0"
+                  aria-label={`Remove token ending in ${token.value.slice(-4)}`}
+                  onClick={() => removeFishToken(token.id)}
+                >
+                  <Trash2 className="size-3.5" />
+                </Button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-xs text-subtle">
+            No tokens saved yet. Without tokens the free neural voices are used.
+          </p>
+        )}
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="fish-voice-id" className="text-xs font-medium text-muted">
+            Voice ID (optional)
+          </label>
+          <input
+            id="fish-voice-id"
+            autoComplete="off"
+            spellCheck={false}
+            value={voiceIdDraft}
+            onChange={(event) => setVoiceIdDraft(event.target.value)}
+            onBlur={() => setFishVoiceId(voiceIdDraft)}
+            placeholder="32-character Fish Audio voice ID"
+            className="h-9 min-w-0 rounded-lg border border-border bg-elevated px-2.5 font-mono text-xs text-fg outline-none placeholder:font-sans placeholder:text-subtle focus-visible:ring-2 focus-visible:ring-accent"
+          />
+          <p className="text-[11px] text-subtle">
+            Leave empty to use the default Fish Audio voice.
+          </p>
         </div>
       </div>
       {canReadAloud ? (

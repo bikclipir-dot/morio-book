@@ -1,10 +1,26 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { PiperVoice } from "@/lib/desktop-translation";
+import type { SpeechEnginePreference, SpeechTokenOutcome } from "@/lib/tts";
 
 type TranslateMode = "split" | "replace" | "float";
 type ThemeMode = "system" | "light" | "dark";
 type TranslationEngine = "online" | "offline";
+type FishTokenStatus = "unknown" | "ok" | "invalid" | "exhausted" | "rate_limited" | "error";
+
+export type FishToken = { id: string; value: string; status: FishTokenStatus };
+
+const FISH_TOKEN_PATTERN = /^[A-Za-z0-9._-]{6,256}$/;
+
+function normalizeFishTokenStatus(status: string): FishTokenStatus | null {
+  return status === "ok" ||
+    status === "invalid" ||
+    status === "exhausted" ||
+    status === "rate_limited" ||
+    status === "error"
+    ? status
+    : null;
+}
 
 type HistoryItem = {
   id: string;
@@ -30,6 +46,9 @@ type SettingsState = {
   history: HistoryItem[];
   translationEngine: TranslationEngine;
   speechRate: number;
+  speechEngine: SpeechEnginePreference;
+  fishTokens: FishToken[];
+  fishVoiceId: string;
   piperVoiceCatalog: PiperVoice[];
   piperVoiceIds: Record<string, string>;
   setTheme: (theme: ThemeMode) => void;
@@ -44,6 +63,11 @@ type SettingsState = {
   setPdfSource: (source: "empty" | "upload", name?: string) => void;
   setTranslationEngine: (engine: TranslationEngine) => void;
   setSpeechRate: (rate: number) => void;
+  setSpeechEngine: (engine: SpeechEnginePreference) => void;
+  addFishToken: (value: string) => boolean;
+  removeFishToken: (id: string) => void;
+  setFishVoiceId: (voiceId: string) => void;
+  applyFishTokenOutcomes: (outcomes: SpeechTokenOutcome[]) => void;
   setPiperVoiceCatalog: (voices: PiperVoice[]) => void;
   setPiperVoiceId: (language: string, voiceId: string) => void;
   addHistory: (item: Omit<HistoryItem, "id" | "ts">) => void;
@@ -52,7 +76,7 @@ type SettingsState = {
 
 export const useSettings = create<SettingsState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       theme: "system",
       sourceLang: "en",
       targetLang: "fa",
@@ -67,6 +91,9 @@ export const useSettings = create<SettingsState>()(
       history: [],
       translationEngine: "online",
       speechRate: 1,
+      speechEngine: "auto",
+      fishTokens: [],
+      fishVoiceId: "",
       piperVoiceCatalog: [],
       piperVoiceIds: {},
       setTheme: (theme) => set({ theme }),
@@ -86,6 +113,38 @@ export const useSettings = create<SettingsState>()(
         }),
       setTranslationEngine: (translationEngine) => set({ translationEngine }),
       setSpeechRate: (speechRate) => set({ speechRate: Math.min(2, Math.max(0.5, speechRate)) }),
+      setSpeechEngine: (speechEngine) => set({ speechEngine }),
+      addFishToken: (value) => {
+        const token = value.trim();
+        if (!FISH_TOKEN_PATTERN.test(token)) return false;
+        const tokens = get().fishTokens;
+        if (tokens.some((item) => item.value === token) || tokens.length >= 10) return false;
+        set({
+          fishTokens: [
+            ...tokens,
+            { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, value: token, status: "unknown" },
+          ],
+        });
+        return true;
+      },
+      removeFishToken: (id) =>
+        set((state) => ({ fishTokens: state.fishTokens.filter((token) => token.id !== id) })),
+      setFishVoiceId: (fishVoiceId) => set({ fishVoiceId: fishVoiceId.trim() }),
+      applyFishTokenOutcomes: (outcomes) =>
+        set((state) => {
+          const statusByValue = new Map<string, FishTokenStatus>();
+          for (const outcome of outcomes) {
+            const status = normalizeFishTokenStatus(outcome.status);
+            if (status) statusByValue.set(outcome.value, status);
+          }
+          if (!statusByValue.size || !state.fishTokens.length) return state;
+          return {
+            fishTokens: state.fishTokens.map((token) => {
+              const status = statusByValue.get(token.value);
+              return status ? { ...token, status } : token;
+            }),
+          };
+        }),
       setPiperVoiceCatalog: (piperVoiceCatalog) => set({ piperVoiceCatalog }),
       setPiperVoiceId: (language, voiceId) =>
         set((state) => ({ piperVoiceIds: { ...state.piperVoiceIds, [language]: voiceId } })),
@@ -122,6 +181,17 @@ export const useSettings = create<SettingsState>()(
             typeof state.speechRate === "number" && Number.isFinite(state.speechRate)
               ? Math.min(2, Math.max(0.5, state.speechRate))
               : 1,
+          speechEngine: state.speechEngine === "piper" ? "piper" : "auto",
+          fishTokens: Array.isArray(state.fishTokens)
+            ? state.fishTokens.filter(
+                (token): token is FishToken =>
+                  Boolean(token) &&
+                  typeof token.id === "string" &&
+                  typeof token.value === "string" &&
+                  FISH_TOKEN_PATTERN.test(token.value),
+              )
+            : [],
+          fishVoiceId: typeof state.fishVoiceId === "string" ? state.fishVoiceId : "",
           piperVoiceCatalog: Array.isArray(state.piperVoiceCatalog) ? state.piperVoiceCatalog : [],
           piperVoiceIds:
             state.piperVoiceIds && typeof state.piperVoiceIds === "object"
@@ -145,6 +215,9 @@ export const useSettings = create<SettingsState>()(
         history: state.history.slice(0, 12),
         translationEngine: state.translationEngine,
         speechRate: state.speechRate,
+        speechEngine: state.speechEngine,
+        fishTokens: state.fishTokens,
+        fishVoiceId: state.fishVoiceId,
         piperVoiceCatalog: state.piperVoiceCatalog,
         piperVoiceIds: state.piperVoiceIds,
       }),
