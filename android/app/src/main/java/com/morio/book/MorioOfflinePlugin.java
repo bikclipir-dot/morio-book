@@ -4,6 +4,8 @@ import android.graphics.Color;
 import android.os.Build;
 import android.view.View;
 import android.view.Window;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -47,16 +49,17 @@ public class MorioOfflinePlugin extends Plugin {
         boolean dark = call.getBoolean("dark", false);
         getActivity().runOnUiThread(() -> {
             Window window = getActivity().getWindow();
-            window.setStatusBarColor(Color.parseColor(dark ? "#08253f" : "#1688e8"));
-            window.setNavigationBarColor(Color.parseColor(dark ? "#12110f" : "#f3efe6"));
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                window.setNavigationBarContrastEnforced(true);
-            }
             View decor = window.getDecorView();
-            int flags = decor.getSystemUiVisibility();
-            flags &= ~(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-            if (!dark) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-            decor.setSystemUiVisibility(flags);
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                window.setStatusBarColor(Color.parseColor(dark ? "#08253f" : "#1688e8"));
+                window.setNavigationBarColor(Color.parseColor(dark ? "#12110f" : "#f3efe6"));
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                window.setNavigationBarContrastEnforced(false);
+            }
+            WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, decor);
+            controller.setAppearanceLightStatusBars(!dark);
+            controller.setAppearanceLightNavigationBars(!dark);
             call.resolve();
         });
     }

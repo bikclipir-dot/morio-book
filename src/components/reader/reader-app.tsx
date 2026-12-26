@@ -189,7 +189,7 @@ function ReaderShell() {
       if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android") {
         void StatusBar.setOverlaysWebView({ overlay: true }).catch(() => undefined);
         void StatusBar.setBackgroundColor({ color: isDark ? "#08253f" : "#1688e8" }).catch(() => undefined);
-        void StatusBar.setStyle({ style: Style.Light }).catch(() => undefined);
+        void StatusBar.setStyle({ style: isDark ? Style.Dark : Style.Light }).catch(() => undefined);
         void setAndroidSystemBarTheme(isDark).catch(() => undefined);
       }
     };
@@ -769,7 +769,7 @@ function ReaderShell() {
           <button type="button" className="mobile-dock-icon" aria-label="Next page" disabled={!canNext} onClick={() => { setPage(page + 1); dismissTransient(); }}><ChevronRight className="size-5" /></button>
         </div>
       </div>
-      <nav className="mobile-dock fixed bottom-0 left-1/2 z-40 flex w-[calc(100%-1rem)] max-w-sm -translate-x-1/2 flex-col rounded-3xl border border-border bg-elevated/80 p-2 text-fg backdrop-blur-sm sm:hidden" dir="ltr" aria-label="Reader controls">
+      <nav className="mobile-dock fixed inset-x-0 bottom-0 z-40 flex flex-col px-2 pt-2 text-fg sm:hidden" dir="ltr" aria-label="Reader controls">
         <div className="flex items-stretch pt-1">
           <button type="button" className="mobile-dock-tab" aria-busy={ocrRunning} disabled={ocrRunning || !pageImage || pageImagePage !== page} onClick={() => void runPageOcr()}>
             {ocrRunning ? <LoaderCircle className="size-5 animate-spin" /> : <ScanText className="size-5" />}

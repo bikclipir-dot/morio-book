@@ -40,7 +40,14 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
     setDuration(0);
     setStatus("Preparing voice…");
 
-    const audioPromise = synthesizePiperWebSpeech(text, piperLanguage, piperVoiceId);
+    const audioPromise = synthesizePiperWebSpeech(
+      text,
+      piperLanguage,
+      piperVoiceId,
+      (fraction) => {
+        if (active) setProgress(fraction);
+      },
+    );
 
     void audioPromise
       .then((audio) => {

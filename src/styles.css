@@ -245,8 +245,16 @@
 }
 
 .mobile-dock {
-  bottom: env(safe-area-inset-bottom, 0px);
-  padding-bottom: 0.5rem;
+  bottom: 0;
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 0.5rem);
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--accent) 14%, var(--bg-elevated)) 0%,
+    color-mix(in srgb, var(--bg-elevated) 94%, transparent) 48%,
+    color-mix(in srgb, var(--bg-elevated) 0%, transparent) 100%
+  );
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
 }
 
 .zoom-indicator {
