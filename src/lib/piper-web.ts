@@ -1,3 +1,4 @@
+import * as ort from "onnxruntime-web/wasm";
 import { getRecommendedPiperVoice } from "@/lib/piper-voices";
 import type { OfflineDownloadProgress, PiperVoice } from "@/lib/desktop-translation";
 import {
@@ -11,7 +12,6 @@ import {
   savePiperAsset,
   savePiperRender,
 } from "@/lib/piper-model-store";
-import { splitSpeechText } from "@/lib/speech-text";
 
 type PiperVoiceInfo = import("piper-tts-web").PiperWebVoiceInfo & {
   files: Record<string, { size_bytes: number }>;
@@ -28,82 +28,133 @@ type PiperAssetProvider = {
 };
 
 let runtimePromise: Promise<PiperWebRuntime> | undefined;
+let catalogPromise: Promise<Record<string, PiperVoiceInfo>> | undefined;
+let threadCountPromise: Promise<number> | undefined;
 const voiceCatalogUrl = `${PIPER_VOICE_BASE_URL}voices.json`;
 
-async function readPiperVoiceCatalog(): Promise<Record<string, PiperVoiceInfo>> {
-  const response = await fetch("/piper/models/voices.json", { cache: "no-store" });
-  if (!response.ok) throw new Error(`Could not load Piper voice catalog (${response.status}).`);
-  return response.json() as Promise<Record<string, PiperVoiceInfo>>;
+async function readPiperVoiceCatalog(options: { refresh?: boolean } = {}) {
+  if (options.refresh) catalogPromise = undefined;
+  catalogPromise ??= fetch("/piper/models/voices.json", { cache: "no-store" })
+    .then(async (response) => {
+      if (!response.ok) throw new Error(`Could not load Piper voice catalog (${response.status}).`);
+      return response.json() as Promise<Record<string, PiperVoiceInfo>>;
+    })
+    .catch((error: unknown) => {
+      catalogPromise = undefined;
+      throw error;
+    });
+  return catalogPromise;
 }
 
 function createPiperAssetProvider(): PiperAssetProvider {
+  // The engine asks for the voice files on every generate call; keep the
+  // parsed metadata and object URLs so repeat renders skip IndexedDB.
+  const fetchCache = new Map<string, Promise<unknown>>();
   const objectUrls = new Map<string, string>();
 
   return {
-    async fetch(url) {
+    fetch(url) {
       if (url === voiceCatalogUrl) return readPiperVoiceCatalog();
-
-      const blob = await readPiperAsset(url);
-      if (!blob) throw new Error("Download this Piper voice first to use it offline.");
-      if (url.endsWith(".json")) return JSON.parse(await blob.text()) as unknown;
-
-      let objectUrl = objectUrls.get(url);
-      if (!objectUrl) {
-        objectUrl = URL.createObjectURL(blob);
-        objectUrls.set(url, objectUrl);
-      }
-      return objectUrl;
+      let pending = fetchCache.get(url);
+      if (pending) return pending;
+      pending = (async () => {
+        const blob = await readPiperAsset(url);
+        if (!blob) throw new Error("Download this Piper voice first to use it offline.");
+        if (url.endsWith(".json")) return JSON.parse(await blob.text()) as unknown;
+        let objectUrl = objectUrls.get(url);
+        if (!objectUrl) {
+          objectUrl = URL.createObjectURL(blob);
+          objectUrls.set(url, objectUrl);
+        }
+        return objectUrl;
+      })();
+      fetchCache.set(url, pending);
+      pending.catch(() => fetchCache.delete(url));
+      return pending;
     },
     destroy() {
+      fetchCache.clear();
       for (const url of objectUrls.values()) URL.revokeObjectURL(url);
       objectUrls.clear();
     },
   };
 }
 
+/**
+ * ONNX Runtime's multi-threaded wasm runs ~2× faster than single-threaded, but
+ * it needs SharedArrayBuffer (cross-origin isolation) plus the isolation
+ * headers on the worker script itself. Without them the browser blocks the
+ * threads and the session stalls, so only opt in when both are present.
+ */
+function detectPiperThreads(): Promise<number> {
+  threadCountPromise ??= (async () => {
+    const cores = typeof navigator === "undefined" ? 1 : navigator.hardwareConcurrency || 1;
+    if (cores < 2 || typeof SharedArrayBuffer === "undefined" || !crossOriginIsolated) return 1;
+    try {
+      const response = await fetch("/onnx/ort-wasm-simd-threaded.mjs", { method: "HEAD" });
+      const embedderPolicy = response.headers.get("cross-origin-embedder-policy") ?? "";
+      if (!response.ok || !embedderPolicy || embedderPolicy === "unsafe-none") return 1;
+    } catch {
+      return 1;
+    }
+    return Math.min(4, cores);
+  })();
+  return threadCountPromise;
+}
+
 async function getRuntime(): Promise<PiperWebRuntime> {
-  runtimePromise ??= import("piper-tts-web").then(
-    ({ HuggingFaceVoiceProvider, PiperWebEngine, PhonemizeWebRuntime }) => {
-      const provider = new HuggingFaceVoiceProvider({ provider: createPiperAssetProvider() });
+  runtimePromise ??= (async () => {
+    const [{ HuggingFaceVoiceProvider, PiperWebEngine, PhonemizeWebRuntime, OnnxWebRuntime }, threads] =
+      await Promise.all([import("piper-tts-web"), detectPiperThreads()]);
+    const provider = new HuggingFaceVoiceProvider({ provider: createPiperAssetProvider() });
 
-      class CompatiblePhonemizeRuntime extends PhonemizeWebRuntime {
-        async phonemize(
-          text: string,
-          voiceAssets: [import("piper-tts-web").PiperWebVoiceInfo, unknown],
-        ) {
-          const result = await super.phonemize(text, voiceAssets);
-          // Some older voice maps omit IDs emitted by the bundled phonemizer.
-          const supportedIds = new Set(Object.values(voiceAssets[0].phoneme_id_map).flat());
-          const phoneme_ids: number[] = [];
-          const phonemes: Array<string | undefined> = [];
+    class CompatiblePhonemizeRuntime extends PhonemizeWebRuntime {
+      async phonemize(
+        text: string,
+        voiceAssets: [import("piper-tts-web").PiperWebVoiceInfo, unknown],
+      ) {
+        const result = await super.phonemize(text, voiceAssets);
+        // Some older voice maps omit IDs emitted by the bundled phonemizer.
+        const supportedIds = new Set(Object.values(voiceAssets[0].phoneme_id_map).flat());
+        const phoneme_ids: number[] = [];
+        const phonemes: Array<string | undefined> = [];
 
-          for (let index = 0; index < result.phoneme_ids.length; index++) {
-            const id = result.phoneme_ids[index];
-            if (!supportedIds.has(id) || (id === 0 && phoneme_ids.at(-1) === 0)) continue;
-            phoneme_ids.push(id);
-            phonemes.push(result.phonemes[index]);
-          }
-
-          return { ...result, phoneme_ids, phonemes };
+        for (let index = 0; index < result.phoneme_ids.length; index++) {
+          const id = result.phoneme_ids[index];
+          if (!supportedIds.has(id) || (id === 0 && phoneme_ids.at(-1) === 0)) continue;
+          phoneme_ids.push(id);
+          phonemes.push(result.phonemes[index]);
         }
-      }
 
-      return {
-        provider,
-        createEngine: () =>
-          new PiperWebEngine({
-            voiceProvider: provider,
-            phonemizeRuntime: new CompatiblePhonemizeRuntime(),
-          }),
-      };
-    },
-  );
+        return { ...result, phoneme_ids, phonemes };
+      }
+    }
+
+    const onnxRuntime = new OnnxWebRuntime({
+      ort,
+      basePath: "/onnx/",
+      numThreads: threads,
+    });
+
+    return {
+      provider,
+      createEngine: () =>
+        new PiperWebEngine({
+          voiceProvider: provider,
+          phonemizeRuntime: new CompatiblePhonemizeRuntime(),
+          onnxRuntime,
+        }),
+    };
+  })().catch((error: unknown) => {
+    runtimePromise = undefined;
+    throw error;
+  });
   return runtimePromise;
 }
 
-export async function getPiperWebVoices(): Promise<PiperVoice[]> {
+export async function getPiperWebVoices(options: { refresh?: boolean } = {}): Promise<PiperVoice[]> {
   const [voices, downloadedVoiceIds] = await Promise.all([
-    readPiperVoiceCatalog(),
+    readPiperVoiceCatalog({ refresh: options.refresh }),
     getDownloadedPiperVoiceIds(),
   ]);
   return Object.entries(voices).map(([id, voice]) => ({
@@ -208,105 +259,6 @@ export async function downloadPiperWebVoice(
   reportProgress(voiceId, downloaded, total || downloaded, onProgress);
 }
 
-type WavFormat = { audioFormat: number; channels: number; sampleRate: number; bitsPerSample: number };
-type ParsedWav = { format: WavFormat; data: Uint8Array };
-
-// The bundled phonemizer aborts on long inputs, so text is synthesized sentence by sentence.
-const MAX_SPEECH_CHUNK_CHARS = 260;
-// The first chunk stays short so playback can start while the rest is synthesized.
-const FIRST_SPEECH_CHUNK_CHARS = 110;
-const MIN_RETRY_SPLIT_CHARS = 60;
-
-function splitStreamingChunks(text: string): string[] {
-  const chunks = splitSpeechText(text, MAX_SPEECH_CHUNK_CHARS);
-  const firstChunk = chunks[0];
-  if (!firstChunk || firstChunk.length <= FIRST_SPEECH_CHUNK_CHARS) return chunks;
-  const [head, ...rest] = splitSpeechText(firstChunk, FIRST_SPEECH_CHUNK_CHARS);
-  return head ? [head, ...rest, ...chunks.slice(1)] : chunks;
-}
-
-function parseWav(buffer: ArrayBuffer): ParsedWav {
-  const view = new DataView(buffer);
-  const readTag = (offset: number) =>
-    String.fromCharCode(
-      view.getUint8(offset),
-      view.getUint8(offset + 1),
-      view.getUint8(offset + 2),
-      view.getUint8(offset + 3),
-    );
-  if (buffer.byteLength < 44 || readTag(0) !== "RIFF" || readTag(8) !== "WAVE") {
-    throw new Error("The generated audio is not a valid WAV file.");
-  }
-
-  let format: WavFormat | undefined;
-  let data: Uint8Array | undefined;
-  let offset = 12;
-  while (offset + 8 <= view.byteLength) {
-    const chunkId = readTag(offset);
-    const chunkSize = view.getUint32(offset + 4, true);
-    const chunkStart = offset + 8;
-    if (chunkId === "fmt ") {
-      format = {
-        audioFormat: view.getUint16(chunkStart, true),
-        channels: view.getUint16(chunkStart + 2, true),
-        sampleRate: view.getUint32(chunkStart + 4, true),
-        bitsPerSample: view.getUint16(chunkStart + 14, true),
-      };
-    } else if (chunkId === "data") {
-      data = new Uint8Array(buffer, chunkStart, Math.min(chunkSize, view.byteLength - chunkStart));
-      break;
-    }
-    offset = chunkStart + chunkSize + (chunkSize % 2);
-  }
-  if (!format || !data) throw new Error("The generated audio is missing WAV data.");
-  return { format, data };
-}
-
-function mergeWavFiles(wavs: ParsedWav[]): Blob {
-  const [first] = wavs;
-  if (!first) throw new Error("No speech could be generated for this text.");
-  const { format } = first;
-  const formatsMatch = wavs.every(
-    (wav) =>
-      wav.format.audioFormat === format.audioFormat &&
-      wav.format.channels === format.channels &&
-      wav.format.sampleRate === format.sampleRate &&
-      wav.format.bitsPerSample === format.bitsPerSample,
-  );
-  if (!formatsMatch) throw new Error("The generated audio chunks use different formats.");
-
-  const blockAlign = (format.channels * format.bitsPerSample) / 8;
-  const dataLength = wavs.reduce((sum, wav) => sum + wav.data.byteLength, 0);
-  const buffer = new ArrayBuffer(44 + dataLength);
-  const view = new DataView(buffer);
-  const writeTag = (offset: number, value: string) => {
-    for (let index = 0; index < value.length; index++) {
-      view.setUint8(offset + index, value.charCodeAt(index));
-    }
-  };
-  writeTag(0, "RIFF");
-  view.setUint32(4, 36 + dataLength, true);
-  writeTag(8, "WAVE");
-  writeTag(12, "fmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, format.audioFormat, true);
-  view.setUint16(22, format.channels, true);
-  view.setUint32(24, format.sampleRate, true);
-  view.setUint32(28, format.sampleRate * blockAlign, true);
-  view.setUint16(32, blockAlign, true);
-  view.setUint16(34, format.bitsPerSample, true);
-  writeTag(36, "data");
-  view.setUint32(40, dataLength, true);
-
-  const output = new Uint8Array(buffer, 44);
-  let offset = 0;
-  for (const wav of wavs) {
-    output.set(wav.data, offset);
-    offset += wav.data.byteLength;
-  }
-  return new Blob([buffer], { type: "audio/wav" });
-}
-
 function describeSpeechError(error: unknown): string {
   if (error instanceof Error && error.message) return error.message;
   if (typeof error === "number") return `phonemizer exit code ${error}`;
@@ -330,40 +282,24 @@ async function runEngine(runtime: PiperWebRuntime, text: string, voiceId: string
   }
 }
 
-function splitChunkForRetry(text: string): [string, string] {
-  const midpoint = Math.floor(text.length / 2);
-  const spaceIndex = text.lastIndexOf(" ", midpoint);
-  const splitAt = spaceIndex > text.length * 0.25 ? spaceIndex : midpoint;
-  return [text.slice(0, splitAt).trim(), text.slice(splitAt).trim()];
-}
-
-async function synthesizeChunk(
-  runtime: PiperWebRuntime,
-  text: string,
-  voiceId: string,
-  attempt = 0,
-): Promise<Blob[]> {
+async function synthesizeText(runtime: PiperWebRuntime, text: string, voiceId: string): Promise<Blob> {
   try {
-    return [await runEngine(runtime, text, voiceId)];
-  } catch (error) {
-    if (text.length > MIN_RETRY_SPLIT_CHARS) {
-      const [first, second] = splitChunkForRetry(text);
-      if (first && second) {
-        return [
-          ...(await synthesizeChunk(runtime, first, voiceId)),
-          ...(await synthesizeChunk(runtime, second, voiceId)),
-        ];
-      }
+    return await runEngine(runtime, text, voiceId);
+  } catch {
+    // The engine is reset on failure; one retry on a fresh session covers
+    // transient wasm failures without splitting the text.
+    try {
+      return await runEngine(runtime, text, voiceId);
+    } catch (error) {
+      throw new Error(`Could not generate speech: ${describeSpeechError(error)}`, { cause: error });
     }
-    if (attempt < 1) return synthesizeChunk(runtime, text, voiceId, attempt + 1);
-    throw new Error(`Could not generate speech: ${describeSpeechError(error)}`, { cause: error });
   }
 }
 
 /**
- * Synthesizes text chunk by chunk, yielding each WAV as soon as it is ready so
- * the player can start speaking before the whole text is rendered. Finished
- * chunks are cached by voice and text, which makes replays instant.
+ * Synthesizes the whole text in a single pass so the voice keeps one natural
+ * prosody and pays the engine/fetch overhead only once. Finished clips are
+ * cached by voice and text, which makes replays instant.
  */
 export async function* streamPiperWebSpeech(
   text: string,
@@ -371,6 +307,9 @@ export async function* streamPiperWebSpeech(
   preferredVoiceId?: string,
   onProgress?: (fraction: number) => void,
 ): AsyncGenerator<Blob> {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  if (!normalized) throw new Error("This text has nothing to read aloud.");
+
   const voices = await getPiperWebVoices();
   const languageVoices = voices.filter((voice) => voice.code === language);
   const voice =
@@ -382,37 +321,16 @@ export async function* streamPiperWebSpeech(
     throw new Error("Download this Piper voice in Voice library before using it.");
   }
 
-  const chunks = splitStreamingChunks(text);
-  if (!chunks.length) throw new Error("This text has nothing to read aloud.");
+  const cached = await readPiperRender(voice.id, normalized);
+  if (cached) {
+    onProgress?.(1);
+    yield cached;
+    return;
+  }
 
   const runtime = await getRuntime();
-  for (const [index, chunk] of chunks.entries()) {
-    const cached = await readPiperRender(voice.id, chunk);
-    if (cached) {
-      onProgress?.((index + 1) / chunks.length);
-      yield cached;
-      continue;
-    }
-
-    const blobs = await synthesizeChunk(runtime, chunk, voice.id);
-    const wavs: ParsedWav[] = [];
-    for (const blob of blobs) wavs.push(parseWav(await blob.arrayBuffer()));
-    const audio = mergeWavFiles(wavs);
-    void savePiperRender(voice.id, chunk, audio).catch(() => undefined);
-    onProgress?.((index + 1) / chunks.length);
-    yield audio;
-  }
-}
-
-export async function synthesizePiperWebSpeech(
-  text: string,
-  language: string,
-  preferredVoiceId?: string,
-  onProgress?: (fraction: number) => void,
-): Promise<Blob> {
-  const wavs: ParsedWav[] = [];
-  for await (const audio of streamPiperWebSpeech(text, language, preferredVoiceId, onProgress)) {
-    wavs.push(parseWav(await audio.arrayBuffer()));
-  }
-  return mergeWavFiles(wavs);
+  const audio = await synthesizeText(runtime, normalized, voice.id);
+  void savePiperRender(voice.id, normalized, audio).catch(() => undefined);
+  onProgress?.(1);
+  yield audio;
 }

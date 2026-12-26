@@ -25,6 +25,7 @@ type TtsRequestBody = {
   tokens?: unknown;
   voiceId?: unknown;
   speed?: unknown;
+  engineOrder?: unknown;
 };
 
 type NormalizedRequest = {
@@ -33,21 +34,18 @@ type NormalizedRequest = {
   tokens: string[];
   voiceId?: string;
   speed: number;
+  engineOrder: CloudEnginePriority[];
 };
 
 type AudioResult = { audio: Uint8Array; contentType: string; engine: TtsEngine; model?: string };
 
 const FISH_TTS_URL = "https://api.fish.audio/v1/tts";
-// Free developer-tier models go first so token credit lasts longer; an unknown
-// model name would silently be billed as s3-pro, so only documented ids appear here.
-const FISH_MODELS = [
-  "s3-pro-free",
-  "s2.1-pro-free",
-  "s2-pro",
-  "s3-pro",
-  "drama-3",
-  "s2.1-pro",
-] as const;
+// Only the free developer-tier models are ever called; paid models are not used
+// so a saved token can never be billed. An unknown model name would silently be
+// billed as s3-pro, so only documented free ids appear here.
+const FISH_MODELS = ["s3-pro-free", "s2.1-pro-free"] as const;
+export type CloudEnginePriority = "fish" | "edge" | "google";
+const DEFAULT_ENGINE_ORDER: CloudEnginePriority[] = ["fish", "edge", "google"];
 const MAX_TEXT_LENGTH = 2000;
 const MAX_TOKENS = 10;
 const MAX_AUDIO_BYTES = 12 * 1024 * 1024;
@@ -107,7 +105,29 @@ function normalizeRequest(body: TtsRequestBody): NormalizedRequest {
       ? Math.round(clamp(body.speed, 0.5, 2) * 100) / 100
       : 1;
 
-  return { text, lang: normalizeLanguage(body.lang), tokens, voiceId, speed };
+  return {
+    text,
+    lang: normalizeLanguage(body.lang),
+    tokens,
+    voiceId,
+    speed,
+    engineOrder: normalizeEngineOrder(body.engineOrder),
+  };
+}
+
+function normalizeEngineOrder(value: unknown): CloudEnginePriority[] {
+  const order: CloudEnginePriority[] = [];
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      if ((entry === "fish" || entry === "edge" || entry === "google") && !order.includes(entry)) {
+        order.push(entry);
+      }
+    }
+  }
+  for (const engine of DEFAULT_ENGINE_ORDER) {
+    if (!order.includes(engine)) order.push(engine);
+  }
+  return order;
 }
 
 function allowRequest(clientKey: string) {
@@ -524,7 +544,7 @@ export async function synthesizeSpeech(
     status: "unused",
   }));
 
-  // A cached free voice costs nothing, so prefer it over spending Fish Audio credit.
+  // Cached audio costs no provider credits, so reuse it before calling out.
   const freeCached = await readCachedAudio(audioCachePath(request, "free"));
   if (freeCached) return cachedResponse(freeCached, tokenStatus);
   if (request.tokens.length) {
@@ -532,46 +552,65 @@ export async function synthesizeSpeech(
     if (fishCached) return cachedResponse(fishCached, tokenStatus);
   }
 
-  if (request.tokens.length) {
-    const fish = await synthesizeWithFish(request, tokenStatus);
-    if (fish) return storeAndRespond(request, "fish", fish, tokenStatus);
+  let fishAttempted = false;
+  let edgeError: unknown;
+  let googleError: unknown;
+
+  for (const engine of request.engineOrder) {
+    if (engine === "fish") {
+      if (!request.tokens.length) continue;
+      fishAttempted = true;
+      const fish = await synthesizeWithFish(request, tokenStatus);
+      if (fish) return storeAndRespond(request, "fish", fish, tokenStatus);
+      continue;
+    }
+    if (engine === "edge") {
+      try {
+        const audio = await synthesizeWithEdge(request);
+        return await storeAndRespond(
+          request,
+          "free",
+          { audio, contentType: "audio/mpeg", engine: "edge" },
+          tokenStatus,
+        );
+      } catch (error) {
+        edgeError = error;
+        continue;
+      }
+    }
+    if (engine === "google") {
+      try {
+        const audio = await synthesizeWithGoogle(request);
+        return await storeAndRespond(
+          request,
+          "free",
+          { audio, contentType: "audio/mpeg", engine: "google" },
+          tokenStatus,
+        );
+      } catch (error) {
+        googleError = error;
+      }
+    }
   }
 
-  try {
-    const audio = await synthesizeWithEdge(request);
-    return await storeAndRespond(
-      request,
-      "free",
-      { audio, contentType: "audio/mpeg", engine: "edge" },
-      tokenStatus,
-    );
-  } catch (edgeError) {
+  if (edgeError) {
     console.error(
       "[tts] Edge speech failed:",
       edgeError instanceof Error ? edgeError.message : edgeError,
     );
   }
-
-  try {
-    const audio = await synthesizeWithGoogle(request);
-    return await storeAndRespond(
-      request,
-      "free",
-      { audio, contentType: "audio/mpeg", engine: "google" },
-      tokenStatus,
-    );
-  } catch (googleError) {
+  if (googleError) {
     console.error(
       "[tts] Google speech failed:",
       googleError instanceof Error ? googleError.message : googleError,
     );
-    return {
-      ok: false,
-      status: 502,
-      error: request.tokens.length
-        ? "Speech is unavailable: the saved Fish Audio tokens have no credit left and the free voices could not be reached."
-        : "Speech is unavailable right now. The free voices could not be reached; an offline Piper voice will be used instead when one is downloaded.",
-      tokenStatus,
-    };
   }
+  return {
+    ok: false,
+    status: 502,
+    error: fishAttempted
+      ? "Speech is unavailable: the saved Fish Audio tokens have no credit left and the free voices could not be reached."
+      : "Speech is unavailable right now. The free voices could not be reached; an offline Piper voice will be used instead when one is downloaded.",
+    tokenStatus,
+  };
 }

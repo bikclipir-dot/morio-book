@@ -1,6 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Download, KeyRound, LoaderCircle, Plus, RefreshCw, Search, Star, Trash2, X } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Download,
+  KeyRound,
+  LoaderCircle,
+  Plus,
+  RefreshCw,
+  Search,
+  Star,
+  Trash2,
+  X,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { type OfflineDownloadProgress, type PiperVoice } from "@/lib/desktop-translation";
@@ -12,8 +24,15 @@ import {
   supportsPiperSpeech,
 } from "@/lib/native-offline";
 import { getPiperVoicesByLanguage, getRecommendedPiperVoice } from "@/lib/piper-voices";
+import { normalizeCloudEngineOrder, type CloudEnginePriority } from "@/lib/speech-engines";
 import { type FishToken, useSettings } from "@/lib/store";
 import { cn } from "@/lib/utils";
+
+const cloudEngineInfo: Record<CloudEnginePriority, { title: string; hint: string }> = {
+  fish: { title: "Fish Audio (free models)", hint: "s3-pro-free and s2.1-pro-free · needs a token" },
+  edge: { title: "Microsoft neural voice", hint: "Free · no token needed" },
+  google: { title: "Google voice", hint: "Free · no token needed · short phrases" },
+};
 
 const tokenStatusLabels: Record<FishToken["status"], string> = {
   unknown: "Not used yet",
@@ -40,6 +59,12 @@ export function SpeechSettings() {
   const removeFishToken = useSettings((state) => state.removeFishToken);
   const fishVoiceId = useSettings((state) => state.fishVoiceId);
   const setFishVoiceId = useSettings((state) => state.setFishVoiceId);
+  const cloudEngineOrder = useSettings((state) => state.cloudEngineOrder);
+  const moveCloudEngine = useSettings((state) => state.moveCloudEngine);
+  const orderedEngines = useMemo(
+    () => normalizeCloudEngineOrder(cloudEngineOrder),
+    [cloudEngineOrder],
+  );
   const catalog = useSettings((state) => state.piperVoiceCatalog);
   const setCatalog = useSettings((state) => state.setPiperVoiceCatalog);
   const voiceIds = useSettings((state) => state.piperVoiceIds);
@@ -96,7 +121,7 @@ export function SpeechSettings() {
     setLoading(true);
     setError(null);
     try {
-      setCatalog(await getPiperVoices());
+      setCatalog(await getPiperVoices(true));
     } catch (loadError) {
       setError(
         loadError instanceof Error ? loadError.message : "Could not load the voice catalog.",
@@ -166,7 +191,7 @@ export function SpeechSettings() {
             Cloud voices
           </p>
           <p className="text-xs text-muted">
-            Fish Audio first, then free neural voices. Off means Piper offline only.
+            Tries free cloud voices in your priority order below. Off means Piper offline only.
           </p>
         </div>
         <Switch
@@ -175,6 +200,61 @@ export function SpeechSettings() {
           aria-labelledby="speech-cloud-label"
         />
       </div>
+      <div className="flex flex-col gap-2 rounded-xl bg-bg px-3 py-3 shadow-[var(--shadow-border)]">
+        <div className="flex items-center justify-between gap-3">
+          <p id="cloud-priority-label" className="text-sm font-medium">
+            Cloud voice priority
+          </p>
+          <span className="text-xs text-muted">First available wins</span>
+        </div>
+        <p className="text-xs leading-relaxed text-muted">
+          Only free models are used; paid Fish Audio models are never called. Move a voice up or down
+          to choose which one is tried first.
+        </p>
+        <ol className="flex flex-col gap-1.5" aria-labelledby="cloud-priority-label">
+          {orderedEngines.map((engine, index) => {
+            const info = cloudEngineInfo[engine];
+            const cloudEnabled = speechEngine === "auto";
+            const fishNeedsToken = engine === "fish" && !fishTokens.length;
+            return (
+              <li
+                key={engine}
+                className="flex items-center gap-2 rounded-lg bg-elevated px-2.5 py-2"
+              >
+                <span className="shrink-0 text-xs tabular-nums text-subtle">{index + 1}</span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-medium text-fg">{info.title}</p>
+                  <p className="text-[11px] text-muted">
+                    {fishNeedsToken ? "Add a token below to use this voice" : info.hint}
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="shrink-0"
+                  disabled={!cloudEnabled || index === 0}
+                  aria-label={`Move ${info.title} up`}
+                  onClick={() => moveCloudEngine(engine, -1)}
+                >
+                  <ArrowUp className="size-3.5" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="shrink-0"
+                  disabled={!cloudEnabled || index === orderedEngines.length - 1}
+                  aria-label={`Move ${info.title} down`}
+                  onClick={() => moveCloudEngine(engine, 1)}
+                >
+                  <ArrowDown className="size-3.5" />
+                </Button>
+              </li>
+            );
+          })}
+        </ol>
+      </div>
       <div className="flex flex-col gap-2.5 rounded-xl bg-bg px-3 py-3 shadow-[var(--shadow-border)]">
         <div className="flex items-center gap-2">
           <KeyRound className="size-4 shrink-0 text-muted" aria-hidden="true" />
@@ -182,9 +262,9 @@ export function SpeechSettings() {
           <span className="ms-auto text-xs tabular-nums text-muted">{fishTokens.length}/10</span>
         </div>
         <p className="text-xs leading-relaxed text-muted">
-          Tokens stay on this device and are only sent to Fish Audio. Each token tries the free
-          models (s3-pro-free, s2.1-pro-free) before paid ones, and the next token takes over
-          when one runs out of credit.
+          Tokens stay on this device and are only sent to Fish Audio. Each token uses only the free
+          models (s3-pro-free, s2.1-pro-free) — paid models are never called — and the next token
+          takes over when one runs out of credit.
         </p>
         <form onSubmit={submitToken} className="flex min-w-0 items-center gap-2">
           <label className="sr-only" htmlFor="fish-token-input">

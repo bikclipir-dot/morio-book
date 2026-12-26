@@ -1,4 +1,6 @@
 declare module "piper-tts-web" {
+  import type * as OnnxRuntime from "onnxruntime-web/wasm";
+
   export type PiperWebVoiceInfo = {
     name: string;
     quality: string;
@@ -32,10 +34,20 @@ declare module "piper-tts-web" {
     destroy(): void;
   }
 
+  export class OnnxWebRuntime {
+    constructor(options?: {
+      ort?: typeof OnnxRuntime;
+      basePath?: string;
+      numThreads?: number;
+    });
+    destroy(): void;
+  }
+
   export class PiperWebEngine {
     constructor(options?: {
       voiceProvider?: HuggingFaceVoiceProvider;
       phonemizeRuntime?: PhonemizeWebRuntime;
+      onnxRuntime?: OnnxWebRuntime;
     });
     generate(text: string, voiceId: string, speaker?: number): Promise<{ file: Blob; duration: number }>;
     destroy(): void;

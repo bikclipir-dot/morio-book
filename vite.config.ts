@@ -1,4 +1,4 @@
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Plugin } from "vite";
 import { defineConfig, loadEnv } from "vite";
@@ -177,6 +177,38 @@ function devTtsApiPlugin(): Plugin {
   };
 }
 
+/**
+ * onnxruntime-web imports `/onnx/ort-wasm-simd-threaded.mjs` at runtime for
+ * multi-threaded wasm. Vite rejects imports of /public files (the `?import`
+ * request 500s), so serve that one file verbatim during development. In
+ * production it is a plain static file in the Vercel output.
+ */
+function ortWorkerScriptPlugin(): Plugin {
+  const scriptPath = "/onnx/ort-wasm-simd-threaded.mjs";
+  return {
+    name: "app-builder:ort-worker-script",
+    apply: "serve",
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        if ((req.url ?? "").split("?", 1)[0] !== scriptPath) {
+          next();
+          return;
+        }
+        const script = readFileSync(
+          join(server.config.publicDir, "onnx", "ort-wasm-simd-threaded.mjs"),
+        );
+        res.statusCode = 200;
+        for (const [name, value] of Object.entries(speechIsolationHeaders)) {
+          res.setHeader(name, value);
+        }
+        res.setHeader("content-type", "text/javascript; charset=utf-8");
+        res.setHeader("cache-control", "no-cache");
+        res.end(script);
+      });
+    },
+  };
+}
+
 function authPopupPlugin(): Plugin {
   return {
     name: "app-builder:auth-popup",
@@ -258,6 +290,14 @@ function authPopupPlugin(): Plugin {
   };
 }
 
+// Piper runs its ONNX model in wasm, and multi-threaded wasm needs
+// SharedArrayBuffer, which browsers only expose to cross-origin isolated pages.
+// credentialless keeps third-party assets (fonts, blob audio) loading without CORP.
+const speechIsolationHeaders = {
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Cross-Origin-Embedder-Policy": "credentialless",
+};
+
 // `0.0.0.0:8080` is the live-preview contract — don't change host/port.
 // The dev server starts once `src/router.tsx` and `src/routes/` exist — see
 // AGENTS.md § "First scaffold".
@@ -274,11 +314,13 @@ export default defineConfig(({ command, isPreview, mode }) => {
     port: 8080,
     // The preview proxy is pinned to 8080; never silently fall back to 8081.
     strictPort: true,
+    headers: speechIsolationHeaders,
   },
   preview: {
     host: "127.0.0.1",
     port: 8081,
     strictPort: true,
+    headers: speechIsolationHeaders,
   },
   resolve: { tsconfigPaths: true },
   plugins: [
@@ -287,6 +329,7 @@ export default defineConfig(({ command, isPreview, mode }) => {
     devTranslateApiPlugin(),
     // Same for the speech API (Nitro serves the real route in production/preview).
     devTtsApiPlugin(),
+    ortWorkerScriptPlugin(),
     // Before tanstackStart so /auth/popup never falls through to the SPA.
     authPopupPlugin(),
     // Dev-only /__app-env, read by scripts/check-auth-invariant.mjs.
@@ -303,6 +346,9 @@ export default defineConfig(({ command, isPreview, mode }) => {
             // manifest + head-tag middleware). Nitro v3 defaults serverDir to
             // false, so removing this silently unwires /?install=1 on deploys.
             serverDir: "./server",
+            routeRules: {
+              "/**": { headers: speechIsolationHeaders },
+            },
           }),
         ]
       : []),

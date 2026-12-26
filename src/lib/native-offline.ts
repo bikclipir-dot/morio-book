@@ -95,8 +95,8 @@ export async function translateOffline(input: TranslationInput) {
   throw unavailable();
 }
 
-export async function getPiperVoices() {
-  return getPiperWebVoices();
+export async function getPiperVoices(refresh = false) {
+  return getPiperWebVoices({ refresh });
 }
 
 export async function downloadPiperVoice(

@@ -1,6 +1,11 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { PiperVoice } from "@/lib/desktop-translation";
+import {
+  DEFAULT_CLOUD_ENGINE_ORDER,
+  normalizeCloudEngineOrder,
+  type CloudEnginePriority,
+} from "@/lib/speech-engines";
 import type { SpeechEnginePreference, SpeechTokenOutcome } from "@/lib/tts";
 
 type TranslateMode = "split" | "replace" | "float";
@@ -49,6 +54,7 @@ type SettingsState = {
   speechEngine: SpeechEnginePreference;
   fishTokens: FishToken[];
   fishVoiceId: string;
+  cloudEngineOrder: CloudEnginePriority[];
   piperVoiceCatalog: PiperVoice[];
   piperVoiceIds: Record<string, string>;
   setTheme: (theme: ThemeMode) => void;
@@ -67,6 +73,7 @@ type SettingsState = {
   addFishToken: (value: string) => boolean;
   removeFishToken: (id: string) => void;
   setFishVoiceId: (voiceId: string) => void;
+  moveCloudEngine: (engine: CloudEnginePriority, direction: -1 | 1) => void;
   applyFishTokenOutcomes: (outcomes: SpeechTokenOutcome[]) => void;
   setPiperVoiceCatalog: (voices: PiperVoice[]) => void;
   setPiperVoiceId: (language: string, voiceId: string) => void;
@@ -94,6 +101,7 @@ export const useSettings = create<SettingsState>()(
       speechEngine: "auto",
       fishTokens: [],
       fishVoiceId: "",
+      cloudEngineOrder: DEFAULT_CLOUD_ENGINE_ORDER,
       piperVoiceCatalog: [],
       piperVoiceIds: {},
       setTheme: (theme) => set({ theme }),
@@ -130,6 +138,16 @@ export const useSettings = create<SettingsState>()(
       removeFishToken: (id) =>
         set((state) => ({ fishTokens: state.fishTokens.filter((token) => token.id !== id) })),
       setFishVoiceId: (fishVoiceId) => set({ fishVoiceId: fishVoiceId.trim() }),
+      moveCloudEngine: (engine, direction) =>
+        set((state) => {
+          const order = normalizeCloudEngineOrder(state.cloudEngineOrder);
+          const index = order.indexOf(engine);
+          const target = index + direction;
+          if (index < 0 || target < 0 || target >= order.length) return state;
+          const next = [...order];
+          [next[index], next[target]] = [next[target], next[index]];
+          return { cloudEngineOrder: next };
+        }),
       applyFishTokenOutcomes: (outcomes) =>
         set((state) => {
           const statusByValue = new Map<string, FishTokenStatus>();
@@ -192,6 +210,7 @@ export const useSettings = create<SettingsState>()(
               )
             : [],
           fishVoiceId: typeof state.fishVoiceId === "string" ? state.fishVoiceId : "",
+          cloudEngineOrder: normalizeCloudEngineOrder(state.cloudEngineOrder),
           piperVoiceCatalog: Array.isArray(state.piperVoiceCatalog) ? state.piperVoiceCatalog : [],
           piperVoiceIds:
             state.piperVoiceIds && typeof state.piperVoiceIds === "object"
@@ -218,6 +237,7 @@ export const useSettings = create<SettingsState>()(
         speechEngine: state.speechEngine,
         fishTokens: state.fishTokens,
         fishVoiceId: state.fishVoiceId,
+        cloudEngineOrder: state.cloudEngineOrder,
         piperVoiceCatalog: state.piperVoiceCatalog,
         piperVoiceIds: state.piperVoiceIds,
       }),

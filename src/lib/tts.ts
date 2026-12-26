@@ -1,12 +1,18 @@
 import { CapacitorHttp } from "@capacitor/core";
 import { isAndroidApp } from "@/lib/native-offline";
 import { streamPiperWebSpeech } from "@/lib/piper-web";
+import {
+  DEFAULT_CLOUD_ENGINE_ORDER,
+  normalizeCloudEngineOrder,
+  type CloudEnginePriority,
+} from "@/lib/speech-engines";
 import { splitSpeechText } from "@/lib/speech-text";
 
 export type TtsTokenStatus = "ok" | "invalid" | "exhausted" | "rate_limited" | "error" | "unused";
 export type CloudSpeechEngine = "fish" | "edge" | "google" | "cache";
 export type SpeechChunkEngine = CloudSpeechEngine | "piper";
 export type SpeechEnginePreference = "auto" | "piper";
+export type { CloudEnginePriority };
 
 export type TtsTokenReport = { index: number; status: TtsTokenStatus };
 export type SpeechTokenOutcome = { value: string; status: TtsTokenStatus };
@@ -18,6 +24,7 @@ export type SpeechStreamInput = {
   lang: string;
   engine: SpeechEnginePreference;
   tokens: string[];
+  engineOrder?: CloudEnginePriority[];
   fishVoiceId?: string;
   piperLanguage: string;
   piperVoiceId?: string;
@@ -30,6 +37,7 @@ type CloudChunkInput = {
   text: string;
   lang: string;
   tokens: string[];
+  engineOrder: CloudEnginePriority[];
   voiceId?: string;
 };
 
@@ -45,15 +53,8 @@ type CloudChunkResult =
   | { ok: false; error: string; tokenStatus: TtsTokenReport[] };
 
 const FISH_TTS_URL = "https://api.fish.audio/v1/tts";
-// Mirrors server/tts-service.ts: free developer-tier models first, then paid ones.
-const FISH_MODELS = [
-  "s3-pro-free",
-  "s2.1-pro-free",
-  "s2-pro",
-  "s3-pro",
-  "drama-3",
-  "s2.1-pro",
-] as const;
+// Mirrors server/tts-service.ts: only free developer-tier models are used.
+const FISH_MODELS = ["s3-pro-free", "s2.1-pro-free"] as const;
 const GOOGLE_TTS_CHUNK_CHARS = 180;
 const GOOGLE_TTS_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
@@ -114,6 +115,7 @@ async function requestServerSpeech(input: CloudChunkInput): Promise<CloudChunkRe
       lang: input.lang,
       tokens: input.tokens,
       voiceId: input.voiceId,
+      engineOrder: input.engineOrder,
     }),
   });
   const payload = (await response.json().catch(() => null)) as {
@@ -240,12 +242,10 @@ async function requestNativeGoogle(input: CloudChunkInput): Promise<string | nul
   return bytesToAudioUrl(merged);
 }
 
-async function requestAndroidSpeech(input: CloudChunkInput): Promise<CloudChunkResult> {
-  const tokenStatus: TtsTokenReport[] = input.tokens.map((_, index) => ({
-    index,
-    status: "unused",
-  }));
-
+async function requestAndroidFish(
+  input: CloudChunkInput,
+  tokenStatus: TtsTokenReport[],
+): Promise<CloudChunkResult | null> {
   for (const [tokenIndex, token] of input.tokens.entries()) {
     for (const model of FISH_MODELS) {
       let attempt = await requestNativeFish(input, token, model, input.voiceId);
@@ -278,21 +278,43 @@ async function requestAndroidSpeech(input: CloudChunkInput): Promise<CloudChunkR
       tokenStatus[tokenIndex] = { index: tokenIndex, status: "error" };
     }
   }
+  return null;
+}
 
-  const googleUrl = await requestNativeGoogle(input);
-  if (googleUrl) {
-    return {
-      ok: true,
-      audioUrl: googleUrl,
-      engine: "google",
-      cached: false,
-      tokenStatus,
-    };
+async function requestAndroidSpeech(input: CloudChunkInput): Promise<CloudChunkResult> {
+  const tokenStatus: TtsTokenReport[] = input.tokens.map((_, index) => ({
+    index,
+    status: "unused",
+  }));
+
+  let fishAttempted = false;
+  for (const engine of input.engineOrder) {
+    // The Android WebView path only reaches Fish Audio and Google; Edge is
+    // server-side, so it is skipped here and tried on the web/desktop route.
+    if (engine === "fish") {
+      if (!input.tokens.length) continue;
+      fishAttempted = true;
+      const fish = await requestAndroidFish(input, tokenStatus);
+      if (fish?.ok) return fish;
+      continue;
+    }
+    if (engine === "google") {
+      const googleUrl = await requestNativeGoogle(input);
+      if (googleUrl) {
+        return {
+          ok: true,
+          audioUrl: googleUrl,
+          engine: "google",
+          cached: false,
+          tokenStatus,
+        };
+      }
+    }
   }
 
   return {
     ok: false,
-    error: input.tokens.length
+    error: fishAttempted
       ? "Fish Audio did not answer: the saved tokens have no credit left and the free Google voice is unavailable."
       : "The free Google voice is unavailable for this language.",
     tokenStatus,
@@ -358,6 +380,7 @@ export async function* streamSpeechAudio(input: SpeechStreamInput): AsyncGenerat
   }
 
   const lang = normalizeLanguage(input.lang);
+  const engineOrder = normalizeCloudEngineOrder(input.engineOrder ?? DEFAULT_CLOUD_ENGINE_ORDER);
   const cloudChunks = splitSpeechText(text, MAX_CLOUD_CHUNK_CHARS);
   const tokenStatuses = new Map<string, TtsTokenStatus>();
   let failure: Error | null = null;
@@ -371,6 +394,7 @@ export async function* streamSpeechAudio(input: SpeechStreamInput): AsyncGenerat
         text: chunk,
         lang,
         tokens: requestedTokens,
+        engineOrder,
         voiceId: input.fishVoiceId,
       });
       for (const report of result.tokenStatus) {

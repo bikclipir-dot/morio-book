@@ -29,6 +29,7 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
   const speechEngine = useSettings((state) => state.speechEngine);
   const fishTokens = useSettings((state) => state.fishTokens);
   const fishVoiceId = useSettings((state) => state.fishVoiceId);
+  const cloudEngineOrder = useSettings((state) => state.cloudEngineOrder);
   const piperVoiceIds = useSettings((state) => state.piperVoiceIds);
   const piperVoiceCatalog = useSettings((state) => state.piperVoiceCatalog);
   const applyFishTokenOutcomes = useSettings((state) => state.applyFishTokenOutcomes);
@@ -92,6 +93,7 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
           lang,
           engine: speechEngine,
           tokens: tokenValues,
+          engineOrder: cloudEngineOrder,
           fishVoiceId: fishVoiceId || undefined,
           piperLanguage,
           piperVoiceId,
@@ -129,6 +131,7 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
     };
   }, [
     applyFishTokenOutcomes,
+    cloudEngineOrder,
     fishVoiceId,
     lang,
     piperLanguage,
