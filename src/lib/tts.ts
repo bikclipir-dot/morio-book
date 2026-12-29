@@ -1,4 +1,6 @@
-import { streamPiperWebSpeech } from "@/lib/piper-web";
+import { getPiperVoices, isDesktopApp } from "@/lib/native-offline";
+import { invoke } from "@/lib/native/tauri";
+import { getRecommendedPiperVoice } from "@/lib/piper-voices";
 import {
   DEFAULT_CLOUD_ENGINE_ORDER,
   normalizeCloudEngineOrder,
@@ -521,7 +523,68 @@ async function synthesizeCloudChunk(
   return { ok: false, error: lastError };
 }
 
-async function* streamPiper(input: SpeechStreamInput, text: string) {
+const NATIVE_PIPER_CHUNK_CHARS = 900;
+
+/**
+ * Native desktop TTS: every chunk is synthesized by the bundled Piper runtime
+ * through Tauri (`tts_synthesize` returns WAV bytes), streamed one chunk at a
+ * time so a whole book is never loaded into memory. Cancellation kills the
+ * Piper process for that job.
+ */
+async function* streamNativePiper(
+  input: SpeechStreamInput,
+  text: string,
+): AsyncGenerator<SpeechChunk> {
+  const voices = await getPiperVoices();
+  const languageVoices = voices.filter((voice) => voice.code === input.piperLanguage);
+  const voice =
+    languageVoices.find((item) => item.id === input.piperVoiceId) ??
+    getRecommendedPiperVoice(languageVoices, input.piperLanguage) ??
+    getRecommendedPiperVoice(voices, "en");
+  if (!voice) throw new Error(`No Piper voice is available for ${input.piperLanguage}.`);
+  if (!voice.installed) {
+    throw new Error("Download this Piper voice in Voice library before using it.");
+  }
+
+  const chunks = splitSpeechText(text, NATIVE_PIPER_CHUNK_CHARS);
+  if (!chunks.length) throw new Error("This text has nothing to read aloud.");
+
+  const jobId = `tts-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const cancel = () => {
+    void invoke("tts_cancel", { jobId }).catch(() => undefined);
+  };
+  input.signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    for (const [index, chunk] of chunks.entries()) {
+      if (input.signal?.aborted) return;
+      input.onProgress?.(index / chunks.length);
+      let audio: ArrayBuffer;
+      try {
+        audio = await invoke<ArrayBuffer>("tts_synthesize", {
+          jobId,
+          voiceId: voice.id,
+          text: chunk,
+        });
+      } catch (error) {
+        if (input.signal?.aborted) return;
+        const message = error instanceof Error ? error.message : String(error);
+        throw new Error(`Could not generate speech: ${message}`, { cause: error });
+      }
+      if (input.signal?.aborted) return;
+      yield {
+        url: URL.createObjectURL(new Blob([audio], { type: "audio/wav" })),
+        engine: "piper" as const,
+      };
+    }
+    input.onProgress?.(1);
+  } finally {
+    input.signal?.removeEventListener("abort", cancel);
+  }
+}
+
+async function* streamPiperWeb(input: SpeechStreamInput, text: string) {
+  // Loaded on demand so native builds never execute the browser Piper engine.
+  const { streamPiperWebSpeech } = await import("@/lib/piper-web");
   for await (const audio of streamPiperWebSpeech(
     text,
     input.piperLanguage,
@@ -531,6 +594,14 @@ async function* streamPiper(input: SpeechStreamInput, text: string) {
     if (input.signal?.aborted) return;
     yield { url: URL.createObjectURL(audio), engine: "piper" as const };
   }
+}
+
+async function* streamPiper(input: SpeechStreamInput, text: string) {
+  if (isDesktopApp()) {
+    yield* streamNativePiper(input, text);
+    return;
+  }
+  yield* streamPiperWeb(input, text);
 }
 
 /**

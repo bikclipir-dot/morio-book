@@ -1,0 +1,18 @@
+[package]
+name = "morio-core"
+version = "1.0.0"
+edition = "2021"
+description = "Platform-independent Morio Book core: text, OCR layout, translation, TTS, PDF, storage, models"
+license = "UNLICENSED"
+
+[lib]
+name = "morio_core"
+path = "src/lib.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+sha2 = "0.10"
+unicode-normalization = "0.1"
+lopdf = "0.36"

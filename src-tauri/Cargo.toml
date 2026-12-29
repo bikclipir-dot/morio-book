@@ -1,0 +1,42 @@
+[package]
+name = "morio-book"
+version = "1.0.0"
+description = "Morio Book — PDF reader with OCR, translation and read-aloud"
+authors = ["morio"]
+edition = "2021"
+rust-version = "1.77"
+
+[lib]
+name = "morio_book_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+morio-core = { path = "crates/morio-core" }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["process", "io-util", "fs", "sync", "time", "macros", "rt-multi-thread"] }
+futures-util = "0.3"
+sha2 = "0.10"
+
+# Windows uses the OS TLS stack (Schannel), which keeps the MSI/NSIS build free
+# of a C/OpenSSL toolchain; other targets use rustls.
+[target.'cfg(target_os = "windows")'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls", "stream"] }
+
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+
+[workspace]
+members = ["crates/morio-core"]
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
