@@ -1,6 +1,5 @@
 import initWasm, { LiteParse, OcriaNano } from "@llamaindex/liteparse-wasm";
 import wasmUrl from "@llamaindex/liteparse-wasm/liteparse_wasm_bg.wasm?url";
-import { invoke, isTauriRuntime } from "@/lib/native/tauri";
 
 // Tune the OCR overlay here: a font-size multiplier and a page-coordinate pixel offset.
 const OCR_FONT_SIZE_RATIO = 0.8;
@@ -68,39 +67,6 @@ export async function recognizePageImage(image: Blob, pageWidth: number, pageHei
   const parsedPage = result.pages[0];
   if (!parsedPage) return { text: "", items: [] };
 
-  // Native builds group text items in Rust (src-tauri/crates/morio-core/src/ocr/layout.rs).
-  // OCRia Nano inference itself stays in the shared WASM engine on every target.
-  if (isTauriRuntime()) {
-    const rawBlocks = (parsedPage as typeof parsedPage & {
-      blocks?: Array<Record<string, unknown>>;
-    }).blocks ?? [];
-    return invoke<OfflineOcrResult>("ocr_group_layout", {
-      page: {
-        width: parsedPage.width,
-        height: parsedPage.height,
-        textItems: parsedPage.textItems.map((item) => ({
-          text: item.text,
-          x: item.x,
-          y: item.y,
-          width: item.width,
-          height: item.height,
-          fontSize: item.fontSize ?? null,
-        })),
-        blocks: rawBlocks.map((block) => {
-          const indices = block.textItemIndices ?? (block as unknown as Record<string, unknown>).text_item_indices;
-          return {
-            kind: typeof block.kind === "string" ? block.kind : null,
-            textItemIndices: Array.isArray(indices) ? indices : null,
-          };
-        }),
-      },
-      pageWidth,
-      pageHeight,
-      fontSizeRatio: OCR_FONT_SIZE_RATIO,
-      topOffsetPx: OCR_TOP_OFFSET_PX,
-    });
-  }
-
   const scaleX = pageWidth / Math.max(parsedPage.width, 1);
   const scaleY = pageHeight / Math.max(parsedPage.height, 1);
   const lines = parsedPage.textItems.map((item) => {
@@ -124,21 +90,9 @@ export async function recognizePageImage(image: Blob, pageWidth: number, pageHei
     if (block.kind === "figure" || block.kind === "rule") continue;
     const indices = block.textItemIndices ?? block.text_item_indices;
     if (!Array.isArray(indices)) continue;
-    const seen = new Set<number>();
-    const group = indices.filter((index): index is number => {
-      if (
-        !Number.isInteger(index) ||
-        index < 0 ||
-        index >= lines.length ||
-        !lines[index]?.text ||
-        used.has(index) ||
-        seen.has(index)
-      ) {
-        return false;
-      }
-      seen.add(index);
-      return true;
-    });
+    const group = indices.filter((index): index is number =>
+      Number.isInteger(index) && index >= 0 && index < lines.length && Boolean(lines[index]?.text) && !used.has(index),
+    );
     if (group.length) {
       group.forEach((index) => used.add(index));
       groups.push(group);

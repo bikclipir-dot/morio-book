@@ -23,7 +23,14 @@ export type OfflineDownloadProgress = {
   total: number;
 };
 
-// Native capabilities are no longer injected as `window.electronAPI` /
-// `window.morioDesktop`; they come from the Tauri bridge in
-// `src/lib/native/tauri.ts` and `src/lib/native-offline.ts`.
-export {};
+declare global {
+  interface Window {
+    morioDesktop?: { isDesktop?: boolean };
+    electronAPI?: {
+      getOfflineLanguages: () => Promise<OfflineLanguage[]>;
+      downloadOfflineLanguage: (language: string) => Promise<void>;
+      translateOffline: (input: { text: string; sourceLang: string; targetLang: string }) => Promise<{ text: string }>;
+      onOfflineDownloadProgress: (callback: (progress: OfflineDownloadProgress) => void) => () => void;
+    };
+  }
+}

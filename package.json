@@ -6,24 +6,64 @@
   "private": true,
   "sideEffects": false,
   "type": "module",
+  "main": "electron/main.cjs",
+  "build": {
+    "appId": "com.morio.book",
+    "productName": "Morio Book",
+    "icon": "build-assets/morio-book-icon.png",
+    "asar": true,
+    "files": [
+      "electron/**/*",
+      "build-assets/**/*",
+      "src/**/*",
+      "public/**/*",
+      "package.json",
+      "vite.config.ts",
+      "dist/**/*",
+      ".vercel/output/**/*",
+      "!electron/offline-translate/.venv/**/*",
+      "!electron/offline-translate/build/**/*",
+      "!electron/offline-translate/dist/**/*"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "artifactName": "Morio-Book-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true
+    },
+    "directories": {
+      "output": "release"
+    },
+    "extraResources": [
+      {
+        "from": "electron/offline-translate/dist/offline-translate-helper.exe",
+        "to": "offline-translate/offline-translate-helper.exe"
+      }
+    ]
+  },
+  "overrides": {
+    "nf3": "0.3.17"
+  },
   "scripts": {
     "dev": "node scripts/with-app-env.mjs vite dev --host 0.0.0.0 --port 8080",
     "build": "node scripts/with-app-env.mjs vite build && npm run db:migrate",
     "db:migrate": "node scripts/migrate.mjs",
     "build:dev": "node scripts/with-app-env.mjs vite build --mode development",
-    "build:tauri": "node scripts/with-app-env.mjs vite build --config vite.tauri.config.ts && node scripts/finalize-tauri-build.mjs",
     "preview": "node scripts/with-app-env.mjs vite preview",
     "preview:restart": "node scripts/preview.mjs restart",
     "preview:stop": "node scripts/preview.mjs stop",
-    "tauri": "tauri",
-    "tauri:dev": "tauri dev",
-    "tauri:build:windows": "npm run build:offline-translate && tauri build --bundles nsis",
-    "tauri:android:init": "tauri android init",
-    "tauri:android:setup": "node scripts/setup-tauri-android.mjs",
-    "tauri:android:dev": "tauri android dev",
-    "tauri:android:build": "tauri android build --apk",
+    "desktop": "npm run build && npm run build:offline-translate && electron-builder --win",
+    "desktop:dev": "npm run build:offline-translate && electron electron/main.cjs",
     "build:offline-translate": "node scripts/build-offline-translate.mjs",
-    "core:test": "cargo test --manifest-path src-tauri/Cargo.toml -p morio-core",
+    "android:sync": "npm run build:dev && node scripts/prepare-android.mjs && npx cap sync android",
+    "android:build": "npm run android:sync && cd android && ./gradlew assembleDebug",
+    "android:open": "npx cap open android",
     "typecheck": "tsc --noEmit",
     "check:auth": "node scripts/check-auth-invariant.mjs",
     "test": "node --test 'scripts/**/*.test.mjs' && node --experimental-strip-types --test src/lib/app-data/app-data.test.ts src/lib/app-data/readiness-schedule.test.ts src/lib/auth/gate-identity.test.ts src/lib/auth/sign-in-gate.test.ts",
@@ -31,15 +71,17 @@
     "format": "prettier --write ."
   },
   "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/status-bar": "^9.0.2",
     "@electric-sql/pglite": "^0.5.4",
     "@llamaindex/liteparse-wasm": "^2.23.3",
     "@radix-ui/react-dialog": "^1.1.15",
     "@radix-ui/react-switch": "^1.2.6",
     "@tailwindcss/vite": "^4.3.0",
     "@tanstack/react-router": "^1.170.0",
-    "@tanstack/react-start": "^1.170.3",
-    "@tauri-apps/api": "^2.0.0",
-    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tanstack/react-start": "^1.168.60",
     "better-auth": "~1.6.30",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
@@ -59,13 +101,15 @@
     "zustand": "^5.0.0"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.2.0",
     "@eslint/js": "^9.20.0",
-    "@tauri-apps/cli": "^2.0.0",
     "@types/node": "^22.16.5",
     "@types/pg": "^8.11.10",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^5.2.0",
+    "electron": "^44.4.5",
+    "electron-builder": "^26.15.3",
     "eslint": "^9.20.0",
     "eslint-config-prettier": "^10.1.1",
     "eslint-plugin-react-hooks": "^5.2.0",

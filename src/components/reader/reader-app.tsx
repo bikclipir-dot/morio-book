@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { App as CapacitorApp } from "@capacitor/app";
+import { Capacitor } from "@capacitor/core";
+import { StatusBar, Style } from "@capacitor/status-bar";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   Check,
@@ -27,7 +30,6 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { SOURCE_LANGUAGES, TARGET_LANGUAGES } from "@/lib/languages";
 import {
-  importNativePdf,
   loadUploadedPdf,
   saveUploadedPdf,
 } from "@/lib/pdf-storage";
@@ -36,21 +38,7 @@ import {
 } from "@/lib/store";
 import { translateBatchText, translateText } from "@/lib/translate";
 import { recognizePageImage } from "@/lib/offline-ocr";
-import {
-  exitNativeApp,
-  isAndroidApp,
-  isDesktopApp,
-  isTauriApp,
-  setAndroidSystemBarTheme,
-  supportsOfflineTranslation,
-  translateOffline,
-} from "@/lib/native-offline";
-import {
-  closeWindow,
-  listenEvent,
-  minimizeWindow,
-  toggleMaximizeWindow,
-} from "@/lib/native/tauri";
+import { setAndroidSystemBarTheme, supportsOfflineTranslation, translateOffline } from "@/lib/native-offline";
 import { cn } from "@/lib/utils";
 import { SpeechPlayer } from "./speech-player";
 import { OfflineTranslationSettings } from "./offline-translation-settings";
@@ -197,11 +185,13 @@ function ReaderShell() {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
       const isDark = theme === "dark" || (theme === "system" && media.matches);
-      const androidApp = isAndroidApp();
+      const isAndroidApp = Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android";
       document.documentElement.classList.toggle("dark", isDark);
-      document.documentElement.classList.toggle("android-app", androidApp);
-      if (androidApp) {
-        // Kotlin plugin paints the status/navigation bars; Rust forwards the call.
+      document.documentElement.classList.toggle("android-app", isAndroidApp);
+      if (isAndroidApp) {
+        void StatusBar.setOverlaysWebView({ overlay: true }).catch(() => undefined);
+        void StatusBar.setBackgroundColor({ color: isDark ? "#08253f" : "#1688e8" }).catch(() => undefined);
+        void StatusBar.setStyle({ style: isDark ? Style.Dark : Style.Light }).catch(() => undefined);
         void setAndroidSystemBarTheme(isDark).catch(() => undefined);
       }
     };
@@ -213,12 +203,10 @@ function ReaderShell() {
   }, [theme]);
 
   useEffect(() => {
-    if (!isAndroidApp()) return;
+    if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "android") return;
     let disposed = false;
-    let unlisten: (() => void) | undefined;
-    // The Kotlin plugin emits `android-back` instead of closing the activity so
-    // open sheets/popovers can be dismissed first, matching the old Capacitor flow.
-    void listenEvent("android-back", () => {
+    let listener: { remove: () => Promise<void> } | undefined;
+    void CapacitorApp.addListener("backButton", () => {
       const state = backStateRef.current;
       if (state.settingsOpen) {
         setSettingsOpen(false);
@@ -242,14 +230,14 @@ function ReaderShell() {
         setPending(null);
         return;
       }
-      void exitNativeApp().catch(() => undefined);
-    }).then((stop) => {
-      if (disposed) stop();
-      else unlisten = stop;
+      void CapacitorApp.exitApp();
+    }).then((handle) => {
+      if (disposed) void handle.remove();
+      else listener = handle;
     });
     return () => {
       disposed = true;
-      unlisten?.();
+      void listener?.remove();
     };
   }, [stopSpeech]);
 
@@ -260,7 +248,7 @@ function ReaderShell() {
         setPdfData(null);
         return;
       }
-      const stored = await loadUploadedPdf(uploadName || undefined);
+      const stored = await loadUploadedPdf();
       if (!alive) return;
       if (stored) setPdfData(stored.data);
       else {
@@ -272,7 +260,7 @@ function ReaderShell() {
     return () => {
       alive = false;
     };
-  }, [pdfSource, setPdfSource, uploadName]);
+  }, [pdfSource, setPdfSource]);
 
   const dismissTransient = useCallback(() => {
     setShowBtn(false);
@@ -394,30 +382,6 @@ function ReaderShell() {
     setPdfData(buffer);
     setCurrent(null);
     dismissTransient();
-  }
-
-  async function onPickNativeFile() {
-    try {
-      const imported = await importNativePdf();
-      if (!imported) return;
-      ocrCacheRef.current.clear();
-      setTranslatedPageText(null);
-      setPdfSource("upload", imported.name);
-      setPdfData(imported.data);
-      setCurrent(null);
-      dismissTransient();
-    } catch (pickError) {
-      console.error("[v0] Native PDF import failed", pickError);
-      setError(pickError instanceof Error ? pickError.message : "Could not open that PDF.");
-    }
-  }
-
-  function openFilePicker() {
-    if (isTauriApp()) {
-      void onPickNativeFile();
-      return;
-    }
-    fileRef.current?.click();
   }
 
 
@@ -574,16 +538,51 @@ function ReaderShell() {
   const canPrev = page > 1;
   const canNext = page < numPages;
 
-  const desktopControls = isDesktopApp() ? { isDesktop: true } : undefined;
+  const desktopWindow = (typeof window !== "undefined" ? window : undefined) as
+    (Window & {
+        morioDesktop?: {
+          isDesktop?: boolean;
+          windowControls?: {
+            minimize: () => void;
+            toggleMaximize: () => void;
+            close: () => void;
+          };
+        };
+      })
+    | undefined;
+  const desktopControls = desktopWindow?.morioDesktop;
+
+  useEffect(() => {
+    const electronAPI = (typeof window !== "undefined" ? window : undefined) as
+      | (Window & {
+          electronAPI?: {
+            minimize: () => void;
+            maximize: () => void;
+            close: () => void;
+          };
+        })
+      | undefined;
+    if (!electronAPI?.electronAPI) return;
+
+    const controls = electronAPI.electronAPI;
+    const minimize = document.getElementById("minimize");
+    const maximize = document.getElementById("maximize");
+    const close = document.getElementById("close");
+    minimize?.addEventListener("click", controls.minimize);
+    maximize?.addEventListener("click", controls.maximize);
+    close?.addEventListener("click", controls.close);
+    return () => {
+      minimize?.removeEventListener("click", controls.minimize);
+      maximize?.removeEventListener("click", controls.maximize);
+      close?.removeEventListener("click", controls.close);
+    };
+  }, []);
 
   return (
     <div className="glass-root flex h-dvh flex-col bg-bg text-fg">
       <div className="glass-backdrop" aria-hidden="true" />
       <div className="system-nav-gradient" aria-hidden="true" />
-      <header
-        data-tauri-drag-region=""
-        className="glass-panel reader-header flex shrink-0 items-center gap-2 bg-[var(--header)] px-2 py-1.5 text-white sm:px-3"
-      >
+      <header className="glass-panel reader-header flex shrink-0 items-center gap-2 bg-[var(--header)] px-2 py-1.5 text-white sm:px-3">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <img
             src={theme === "light" ? "/morio-logo-light.png" : "https://hebbkx1anhila5yf.public.blob.vercel-storage.com/Morio%20book-dark%20mod-YFq92plZKjHgqOzYtNJeFjEFHNHdeQ.png"}
@@ -659,7 +658,7 @@ function ReaderShell() {
         </div>
 
         <div className="flex shrink-0 items-center gap-0.5 sm:hidden">
-          <Button variant="ghost" size="icon" aria-label="Open PDF" onClick={openFilePicker}><FileUp className="size-5" /></Button>
+          <Button variant="ghost" size="icon" aria-label="Open PDF" onClick={() => fileRef.current?.click()}><FileUp className="size-5" /></Button>
           <Button variant="ghost" size="icon" aria-label={theme === "dark" ? "Light mode" : "Dark mode"} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun className="size-5" /> : <Moon className="size-5" />}</Button>
           <Button variant="ghost" size="icon" aria-label="Settings" onClick={() => setSettingsOpen(true)}><Settings2 className="size-5" /></Button>
         </div>
@@ -717,7 +716,7 @@ function ReaderShell() {
             variant="ghost"
             size="icon"
             aria-label="Open another PDF"
-            onClick={openFilePicker}
+            onClick={() => fileRef.current?.click()}
           >
             <FileUp className="size-4" />
           </Button>
@@ -742,33 +741,15 @@ function ReaderShell() {
             <Settings2 className="size-4" />
           </Button>
         </div>
-        {desktopControls?.isDesktop ? (
+        {desktopControls?.isDesktop && desktopControls.windowControls ? (
           <div className="electron-window-controls ms-2 flex shrink-0 items-center gap-0.5 border-s border-white/15 ps-2">
-            <button
-              id="minimize"
-              type="button"
-              className="electron-window-button"
-              aria-label="Minimize window"
-              onClick={() => void minimizeWindow()}
-            >
+            <button id="minimize" type="button" className="electron-window-button" aria-label="Minimize window">
               <Minimize2 className="size-3.5" />
             </button>
-            <button
-              id="maximize"
-              type="button"
-              className="electron-window-button"
-              aria-label="Toggle fullscreen"
-              onClick={() => void toggleMaximizeWindow()}
-            >
+            <button id="maximize" type="button" className="electron-window-button" aria-label="Toggle fullscreen">
               <Maximize2 className="size-3.5" />
             </button>
-            <button
-              id="close"
-              type="button"
-              className="electron-window-button electron-window-close"
-              aria-label="Close window"
-              onClick={() => void closeWindow()}
-            >
+            <button id="close" type="button" className="electron-window-button electron-window-close" aria-label="Close window">
               <X className="size-3.5" />
             </button>
           </div>

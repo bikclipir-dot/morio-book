@@ -1,50 +1,33 @@
-# Morio Book
+# morio-book
 
-PDF reader with offline OCR (OCRia Nano 1), online/offline translation, and
-read-aloud with Piper voices. One React 19 + TypeScript UI runs on:
+This is a [Next.js](https://nextjs.org) project bootstrapped with [v0](https://v0.app).
 
-- **Web** — TanStack Start SSR on Vercel (`vite.config.ts`), browser/WASM engines
-- **Windows desktop** — Tauri 2 + WebView2, Rust core (`src-tauri`)
-- **Android** — Tauri 2, Rust core + Kotlin plugin (ML Kit translation)
+## Built with v0
 
-Electron and Capacitor are no longer used. See [docs/architecture.md](docs/architecture.md)
-for the module map, IPC contract, storage layout and model strategy, and
-[docs/migration-plan.md](docs/migration-plan.md) for the audit checklist and the
-list of items that still need Windows/Android runtime verification.
+This repository is linked to a [v0](https://v0.app) project. You can continue developing by visiting the link below -- start new chats to make changes, and v0 will push commits directly to this repo. Every merge to `main` will automatically deploy.
 
-## Development
+[Continue working on v0 →](https://v0.app/chat/projects/prj_t6LoUc9wuaRldd3VWYWnX2TRXxa7)
+
+## Getting Started
+
+First, run the development server:
 
 ```bash
-npm run dev            # web dev server on http://localhost:8080
-npm run typecheck      # TypeScript
-npm run lint
-npm test               # web/script tests
-npm run core:test      # Rust core unit tests (cargo test -p morio-core)
-npm run build          # web production build (Vercel output)
+npm run dev
+# or
+yarn dev
+# or
+pnpm dev
 ```
 
-## Platform builds
+Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
 
-```bash
-# Native desktop (spa shell + Tauri)
-npm run tauri:dev
-npm run build:offline-translate   # Windows host: packages the existing Python translator
-npm run tauri:build:windows       # NSIS installer (needs resources/piper/x86_64-windows/piper.exe)
+You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 
-# Android
-npm run tauri:android:init        # once, generates src-tauri/gen/android
-npm run tauri:android:setup       # installs MorioAndroidPlugin + ML Kit dependencies
-npm run tauri:android:dev
-npm run tauri:android:build
-```
+## Learn More
 
-Native Piper on Windows expects a Piper executable at
-`src-tauri/resources/piper/x86_64-windows/piper.exe` (or `MORIO_PIPER_BIN`). Android
-native Piper is not bundled yet; Android keeps the offline WASM Piper engine until the
-native runtime is implemented and tested.
+To learn more, take a look at the following resources:
 
-## Configuration
-
-The web back end uses Better Auth, Kysely, PostgreSQL (`DATABASE_URL`) with a PGlite
-fallback for local development, and Vercel/Nitro server routes. Server secrets stay on
-the server; see `.env.development.local` for local variables injected by the platform.
+- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
+- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- [v0 Documentation](https://v0.app/docs) - learn about v0 and how to use it.
