@@ -6,7 +6,7 @@ import {
   normalizeCloudEngineOrder,
   type CloudEnginePriority,
 } from "@/lib/speech-engines";
-import type { SpeechEnginePreference, SpeechTokenOutcome } from "@/lib/tts";
+import type { SpeechTokenOutcome } from "@/lib/tts";
 
 type TranslateMode = "split" | "replace" | "float";
 type ThemeMode = "system" | "light" | "dark";
@@ -51,7 +51,6 @@ type SettingsState = {
   history: HistoryItem[];
   translationEngine: TranslationEngine;
   speechRate: number;
-  speechEngine: SpeechEnginePreference;
   fishTokens: FishToken[];
   fishVoiceId: string;
   cloudEngineOrder: CloudEnginePriority[];
@@ -69,7 +68,6 @@ type SettingsState = {
   setPdfSource: (source: "empty" | "upload", name?: string) => void;
   setTranslationEngine: (engine: TranslationEngine) => void;
   setSpeechRate: (rate: number) => void;
-  setSpeechEngine: (engine: SpeechEnginePreference) => void;
   addFishToken: (value: string) => boolean;
   removeFishToken: (id: string) => void;
   setFishVoiceId: (voiceId: string) => void;
@@ -98,7 +96,6 @@ export const useSettings = create<SettingsState>()(
       history: [],
       translationEngine: "online",
       speechRate: 1,
-      speechEngine: "auto",
       fishTokens: [],
       fishVoiceId: "",
       cloudEngineOrder: DEFAULT_CLOUD_ENGINE_ORDER,
@@ -121,7 +118,6 @@ export const useSettings = create<SettingsState>()(
         }),
       setTranslationEngine: (translationEngine) => set({ translationEngine }),
       setSpeechRate: (speechRate) => set({ speechRate: Math.min(2, Math.max(0.5, speechRate)) }),
-      setSpeechEngine: (speechEngine) => set({ speechEngine }),
       addFishToken: (value) => {
         const token = value.trim();
         if (!FISH_TOKEN_PATTERN.test(token)) return false;
@@ -186,6 +182,7 @@ export const useSettings = create<SettingsState>()(
         const migrated = { ...(persistedState as Record<string, unknown>) };
         delete migrated.persianSpeechEngine;
         delete migrated.autoOcr;
+        delete migrated.speechEngine;
         return { ...migrated, autoTranslate: false } as unknown as SettingsState;
       },
       merge: (persistedState, currentState) => {
@@ -199,7 +196,6 @@ export const useSettings = create<SettingsState>()(
             typeof state.speechRate === "number" && Number.isFinite(state.speechRate)
               ? Math.min(2, Math.max(0.5, state.speechRate))
               : 1,
-          speechEngine: state.speechEngine === "piper" ? "piper" : "auto",
           fishTokens: Array.isArray(state.fishTokens)
             ? state.fishTokens.filter(
                 (token): token is FishToken =>
@@ -234,7 +230,6 @@ export const useSettings = create<SettingsState>()(
         history: state.history.slice(0, 12),
         translationEngine: state.translationEngine,
         speechRate: state.speechRate,
-        speechEngine: state.speechEngine,
         fishTokens: state.fishTokens,
         fishVoiceId: state.fishVoiceId,
         cloudEngineOrder: state.cloudEngineOrder,

@@ -1,4 +1,5 @@
-import { streamPiperWebSpeech } from "@/lib/piper-web";
+import { getPiperVoices, isDesktopApp, synthesizeSpeech } from "@/lib/native-offline";
+import { getRecommendedPiperVoice } from "@/lib/piper-voices";
 import {
   DEFAULT_CLOUD_ENGINE_ORDER,
   normalizeCloudEngineOrder,
@@ -10,7 +11,6 @@ import { readVoiceClip, saveVoiceClip } from "@/lib/voice-cache";
 export type TtsTokenStatus = "ok" | "invalid" | "exhausted" | "rate_limited" | "error" | "unused";
 export type CloudSpeechEngine = "fish" | "freeapi" | "google" | "cache";
 export type SpeechChunkEngine = CloudSpeechEngine | "piper";
-export type SpeechEnginePreference = "auto" | "piper";
 export type { CloudEnginePriority };
 
 export type TtsTokenReport = { index: number; status: TtsTokenStatus };
@@ -21,7 +21,6 @@ export type SpeechChunk = { url: string; engine: SpeechChunkEngine; model?: stri
 export type SpeechStreamInput = {
   text: string;
   lang: string;
-  engine: SpeechEnginePreference;
   tokens: string[];
   engineOrder?: CloudEnginePriority[];
   fishVoiceId?: string;
@@ -521,33 +520,80 @@ async function synthesizeCloudChunk(
   return { ok: false, error: lastError };
 }
 
-async function* streamPiper(input: SpeechStreamInput, text: string) {
-  for await (const audio of streamPiperWebSpeech(
-    text,
-    input.piperLanguage,
-    input.piperVoiceId,
-    input.onProgress,
-  )) {
-    if (input.signal?.aborted) return;
-    yield { url: URL.createObjectURL(audio), engine: "piper" as const };
-  }
+const DESKTOP_PIPER_CHUNK_CHARS = 900;
+
+function base64ToBytes(value: string) {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes;
 }
 
 /**
- * Yields playable audio chunks as they become ready. Everything runs in the
- * browser: cloud voices are called directly (Fish Audio tokens when saved,
- * then the free FreeApi and Google voices) and every downloaded clip is cached
- * on this device. Whatever cannot be voiced in the cloud falls back to the
- * offline Piper voice.
+ * Desktop Piper: the bundled Python helper (piper-tts, the same engine the
+ * desktop app has always used) synthesizes each chunk and returns WAV bytes.
+ * Chunks stream one at a time so a whole book is never held in memory.
+ */
+async function* streamDesktopPiper(
+  input: SpeechStreamInput,
+  text: string,
+): AsyncGenerator<SpeechChunk> {
+  const voices = await getPiperVoices();
+  const languageVoices = voices.filter((voice) => voice.code === input.piperLanguage);
+  const voice =
+    languageVoices.find((item) => item.id === input.piperVoiceId) ??
+    getRecommendedPiperVoice(languageVoices, input.piperLanguage) ??
+    getRecommendedPiperVoice(voices, "en");
+  if (!voice) throw new Error(`No Piper voice is available for ${input.piperLanguage}.`);
+  if (!voice.installed) {
+    throw new Error("Download this Piper voice in Voice library before using it.");
+  }
+
+  const chunks = splitSpeechText(text, DESKTOP_PIPER_CHUNK_CHARS);
+  if (!chunks.length) throw new Error("This text has nothing to read aloud.");
+
+  for (const [index, chunk] of chunks.entries()) {
+    if (input.signal?.aborted) return;
+    input.onProgress?.(index / chunks.length);
+    let audio: { audioBase64: string; mimeType: string };
+    try {
+      audio = await synthesizeSpeech({
+        text: chunk,
+        language: input.piperLanguage,
+        voiceId: voice.id,
+        speed: 1,
+      });
+    } catch (error) {
+      if (input.signal?.aborted) return;
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`Could not generate speech: ${message}`, { cause: error });
+    }
+    if (input.signal?.aborted) return;
+    const blob = new Blob([base64ToBytes(audio.audioBase64)], {
+      type: audio.mimeType || "audio/wav",
+    });
+    yield { url: URL.createObjectURL(blob), engine: "piper" as const };
+  }
+  input.onProgress?.(1);
+}
+
+async function* streamPiper(input: SpeechStreamInput, text: string) {
+  if (!isDesktopApp()) {
+    throw new Error("Offline Piper voices are available in the desktop app only.");
+  }
+  yield* streamDesktopPiper(input, text);
+}
+
+/**
+ * Yields playable audio chunks as they become ready. Cloud voices are always
+ * tried first: Fish Audio tokens when saved, then the free FreeApi and Google
+ * voices, and every downloaded clip is cached on this device. On the desktop
+ * app a cloud failure falls back to the offline Piper voice; the web and
+ * Android builds have no Piper engine and surface the cloud error instead.
  */
 export async function* streamSpeechAudio(input: SpeechStreamInput): AsyncGenerator<SpeechChunk> {
   const text = input.text.trim();
   if (!text) throw new Error("This text has nothing to read aloud.");
-
-  if (input.engine === "piper") {
-    yield* streamPiper(input, text);
-    return;
-  }
 
   const lang = normalizeLanguage(input.lang);
   const engineOrder = normalizeCloudEngineOrder(input.engineOrder ?? DEFAULT_CLOUD_ENGINE_ORDER);
@@ -579,6 +625,7 @@ export async function* streamSpeechAudio(input: SpeechStreamInput): AsyncGenerat
   }
 
   if (!failure) return;
+  if (!isDesktopApp()) throw failure;
 
   let piperChunks = 0;
   try {

@@ -1,8 +1,13 @@
 import { Capacitor, registerPlugin } from "@capacitor/core";
-import type { OfflineDownloadProgress, OfflineLanguage } from "@/lib/desktop-translation";
-import { downloadPiperWebVoice, getPiperWebVoices } from "@/lib/piper-web";
+import type {
+  OfflineDownloadProgress,
+  OfflineLanguage,
+  PiperVoice,
+} from "@/lib/desktop-translation";
 
 type TranslationInput = { text: string; sourceLang: string; targetLang: string };
+type SpeechInput = { text: string; language: string; voiceId?: string; speed: number };
+type SpeechOutput = { audioBase64: string; mimeType: string };
 type OnlineTranslationInput = {
   sourceLang: string;
   targetLang: string;
@@ -36,15 +41,19 @@ export function supportsOfflineTranslation() {
   return isDesktopApp() || isAndroidApp();
 }
 
+/**
+ * Offline Piper is a desktop feature only: the web and Android builds use the
+ * cloud voices and ship without any Piper engine or voice models.
+ */
 export function supportsPiperSpeech() {
-  return true;
-}
-
-export function isNativeSpeechApp() {
   return isDesktopApp();
 }
 
-function isDesktopApp() {
+function piperUnavailable() {
+  return new Error("Offline Piper voices are available in the desktop app only.");
+}
+
+export function isDesktopApp() {
   return typeof window !== "undefined" && window.morioDesktop?.isDesktop === true;
 }
 
@@ -95,15 +104,25 @@ export async function translateOffline(input: TranslationInput) {
   throw unavailable();
 }
 
-export async function getPiperVoices(refresh = false) {
-  return getPiperWebVoices({ refresh });
+export async function getPiperVoices(): Promise<PiperVoice[]> {
+  if (!isDesktopApp()) throw piperUnavailable();
+  const api = window.electronAPI;
+  if (!api) throw unavailable();
+  return api.getPiperVoices();
 }
 
-export async function downloadPiperVoice(
-  voiceId: string,
-  onProgress?: (progress: OfflineDownloadProgress) => void,
-) {
-  return downloadPiperWebVoice(voiceId, onProgress);
+export async function downloadPiperVoice(voiceId: string): Promise<void> {
+  if (!isDesktopApp()) throw piperUnavailable();
+  const api = window.electronAPI;
+  if (!api) throw unavailable();
+  await api.downloadPiperVoice(voiceId);
+}
+
+export async function synthesizeSpeech(input: SpeechInput): Promise<SpeechOutput> {
+  if (!isDesktopApp()) throw piperUnavailable();
+  const api = window.electronAPI;
+  if (!api) throw unavailable();
+  return api.synthesizeSpeech(input);
 }
 
 export function onOfflineDownloadProgress(callback: (progress: OfflineDownloadProgress) => void) {
