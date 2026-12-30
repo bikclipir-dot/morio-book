@@ -14,12 +14,10 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
 import { type OfflineDownloadProgress, type PiperVoice } from "@/lib/desktop-translation";
 import {
   downloadPiperVoice,
   getPiperVoices,
-  isNativeSpeechApp,
   onOfflineDownloadProgress,
   supportsPiperSpeech,
 } from "@/lib/native-offline";
@@ -59,8 +57,6 @@ function tokenStatusClass(status: FishToken["status"]) {
 export function SpeechSettings() {
   const speechRate = useSettings((state) => state.speechRate);
   const setSpeechRate = useSettings((state) => state.setSpeechRate);
-  const speechEngine = useSettings((state) => state.speechEngine);
-  const setSpeechEngine = useSettings((state) => state.setSpeechEngine);
   const fishTokens = useSettings((state) => state.fishTokens);
   const addFishToken = useSettings((state) => state.addFishToken);
   const removeFishToken = useSettings((state) => state.removeFishToken);
@@ -76,8 +72,7 @@ export function SpeechSettings() {
   const setCatalog = useSettings((state) => state.setPiperVoiceCatalog);
   const voiceIds = useSettings((state) => state.piperVoiceIds);
   const setVoiceId = useSettings((state) => state.setPiperVoiceId);
-  const nativeSpeech = isNativeSpeechApp();
-  const canReadAloud = supportsPiperSpeech();
+  const desktopPiper = supportsPiperSpeech();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(false);
@@ -130,11 +125,11 @@ export function SpeechSettings() {
   }
 
   useEffect(() => {
-    if (!nativeSpeech) return;
+    if (!desktopPiper) return;
     return onOfflineDownloadProgress((value) => {
       if (value.language.startsWith("piper:")) setProgress(value);
     });
-  }, [nativeSpeech]);
+  }, [desktopPiper]);
 
   useEffect(() => {
     for (const language of getPiperVoicesByLanguage(catalog)) {
@@ -149,7 +144,7 @@ export function SpeechSettings() {
     setLoading(true);
     setError(null);
     try {
-      setCatalog(await getPiperVoices(true));
+      setCatalog(await getPiperVoices());
     } catch (loadError) {
       setError(
         loadError instanceof Error ? loadError.message : "Could not load the voice catalog.",
@@ -164,7 +159,7 @@ export function SpeechSettings() {
     setDownloadingVoiceId(voice.id);
     setError(null);
     try {
-      await downloadPiperVoice(voice.id, setProgress);
+      await downloadPiperVoice(voice.id);
       setCatalog(
         catalog.map((item) => (item.id === voice.id ? { ...item, installed: true } : item)),
       );
@@ -213,21 +208,6 @@ export function SpeechSettings() {
           <span>Faster</span>
         </div>
       </div>
-      <div className="flex items-center justify-between gap-3 rounded-xl bg-bg px-3 py-3 shadow-[var(--shadow-border)]">
-        <div className="min-w-0">
-          <p id="speech-cloud-label" className="text-sm font-medium">
-            Cloud voices
-          </p>
-          <p className="text-xs text-muted">
-            Tries free cloud voices in your priority order below. Off means Piper offline only.
-          </p>
-        </div>
-        <Switch
-          checked={speechEngine === "auto"}
-          onCheckedChange={(checked) => setSpeechEngine(checked ? "auto" : "piper")}
-          aria-labelledby="speech-cloud-label"
-        />
-      </div>
       <div className="flex flex-col gap-2 rounded-xl bg-bg px-3 py-3 shadow-[var(--shadow-border)]">
         <div className="flex items-center justify-between gap-3">
           <p id="cloud-priority-label" className="text-sm font-medium">
@@ -236,14 +216,13 @@ export function SpeechSettings() {
           <span className="text-xs text-muted">First available wins</span>
         </div>
         <p className="text-xs leading-relaxed text-muted">
-          Cloud voices are called straight from this device — there is no server in between. Only
-          free services are used and each clip is saved on this device. Move a voice up or down to
-          choose which one is tried first.
+          Cloud voices are always used. They are called straight from this device — there is no
+          server in between. Only free services are used and each clip is saved on this device.
+          Move a voice up or down to choose which one is tried first.
         </p>
         <ol className="flex flex-col gap-1.5" aria-labelledby="cloud-priority-label">
           {orderedEngines.map((engine, index) => {
             const info = cloudEngineInfo[engine];
-            const cloudEnabled = speechEngine === "auto";
             const fishNeedsToken = engine === "fish" && !fishTokens.length;
             return (
               <li
@@ -262,7 +241,7 @@ export function SpeechSettings() {
                   variant="ghost"
                   size="icon-sm"
                   className="shrink-0"
-                  disabled={!cloudEnabled || index === 0}
+                  disabled={index === 0}
                   aria-label={`Move ${info.title} up`}
                   onClick={() => moveCloudEngine(engine, -1)}
                 >
@@ -273,7 +252,7 @@ export function SpeechSettings() {
                   variant="ghost"
                   size="icon-sm"
                   className="shrink-0"
-                  disabled={!cloudEnabled || index === orderedEngines.length - 1}
+                  disabled={index === orderedEngines.length - 1}
                   aria-label={`Move ${info.title} down`}
                   onClick={() => moveCloudEngine(engine, 1)}
                 >
@@ -412,7 +391,7 @@ export function SpeechSettings() {
           to or cached on a server, and saved clips play again offline.
         </p>
       </div>
-      {canReadAloud ? (
+      {desktopPiper ? (
         <div className="flex items-center justify-between gap-3 rounded-xl bg-bg px-3 py-3 shadow-[var(--shadow-border)]">
           <div className="min-w-0">
             <p className="text-sm font-medium">Piper voices</p>
@@ -428,7 +407,7 @@ export function SpeechSettings() {
             size="sm"
             onClick={() => {
               setOpen(true);
-              if (!nativeSpeech || !catalog.length) void loadCatalog();
+              if (!catalog.length) void loadCatalog();
             }}
           >
             Manage

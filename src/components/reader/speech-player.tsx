@@ -26,7 +26,6 @@ const barClass =
 
 export function SpeechPlayer({ text, label, lang, onClose }: Props) {
   const speechRate = useSettings((state) => state.speechRate);
-  const speechEngine = useSettings((state) => state.speechEngine);
   const fishTokens = useSettings((state) => state.fishTokens);
   const fishVoiceId = useSettings((state) => state.fishVoiceId);
   const cloudEngineOrder = useSettings((state) => state.cloudEngineOrder);
@@ -91,7 +90,6 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
         for await (const chunk of streamSpeechAudio({
           text,
           lang,
-          engine: speechEngine,
           tokens: tokenValues,
           engineOrder: cloudEngineOrder,
           fishVoiceId: fishVoiceId || undefined,
@@ -136,7 +134,6 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
     lang,
     piperLanguage,
     piperVoiceId,
-    speechEngine,
     text,
     tokenValues,
   ]);
@@ -272,12 +269,7 @@ export function SpeechPlayer({ text, label, lang, onClose }: Props) {
   }
 
   if (!activeSegment) {
-    const statusText =
-      speechEngine === "piper"
-        ? "Synthesizing with the offline voice…"
-        : tokenValues.length
-          ? "Trying your Fish Audio tokens…"
-          : "Trying free voices…";
+    const statusText = tokenValues.length ? "Trying your Fish Audio tokens…" : "Trying free voices…";
     return (
       <div data-translation-ui="" className={barClass} role="status" aria-live="polite">
         <LoaderCircle className="ms-2 size-4 shrink-0 animate-spin" aria-hidden />
